@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-v="20261205-1">
+<html lang="en" data-v="20261205-2">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -68,7 +68,7 @@ label.f{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mu
 .chk.inv{color:#fff;background:transparent;border-color:rgba(255,255,255,.3)}.chk.inv:has(input:checked){background:rgba(255,255,255,.12)}
 /* sprites */
 .spr{position:relative;display:inline-block;flex:none;vertical-align:middle}
-.spr>i{position:absolute;background-image:url(assets/sprites.webp?v=20261205-1);background-repeat:no-repeat}
+.spr>i{position:absolute;background-image:url(assets/sprites.webp?v=20261205-2);background-repeat:no-repeat}
 .spr>i.px{image-rendering:pixelated}
 .spr.flip>i{transform:scaleX(-1)}
 .spr.fb::after{content:'M';position:absolute;right:0;top:0;font:700 10px/1 'Barlow Semi Condensed';background:var(--fire);color:#fff;border-radius:4px;padding:2px 3px}
@@ -140,13 +140,6 @@ ul.hits{list-style:none;margin:4px 0 0;padding:0}li.hit{display:flex;gap:8px;ali
 .spdline{display:flex;gap:10px;align-items:baseline;margin-top:12px;padding:8px 10px;border-radius:10px;background:var(--panel2);font-size:14px}.spdline b{font-size:26px}
 /* speed */
 .checker{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:14px}.checker .grow{min-width:200px}
-.ladder{display:flex;flex-direction:column;gap:3px}
-.lr{display:grid;grid-template-columns:3.6em 44px minmax(0,1fr) auto;gap:10px;align-items:center;padding:4px 12px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}
-.lr .spd{font:700 24px 'Barlow Semi Condensed';text-align:right;font-variant-numeric:tabular-nums}
-.lr.ours{background:var(--card);color:#fff;border-color:transparent}.lr.ours .lbl{color:#d9d1ff}
-.lr .lbl{font-size:13px;color:var(--muted)}
-.lr.tie{box-shadow:inset 4px 0 0 var(--fire)}.lr.hit{outline:3px solid var(--lime)}
-.lr .sb{height:4px;border-radius:2px;background:var(--line);margin-top:4px}.lr .sb i{display:block;height:100%;border-radius:2px;background:var(--bar)}
 /* calc */
 .fieldbar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:0 0 14px}
 .calc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);gap:14px;align-items:start}
@@ -280,13 +273,17 @@ button.sprb.txt{padding:3px 12px;font:600 14px 'Barlow Semi Condensed'}
 .so-m b{font:600 15px 'Barlow Semi Condensed'}.so-m small{display:block;font-size:12.5px}
 .so-m.us{flex-direction:row-reverse;text-align:right;padding:3px 3px 3px 10px;background:var(--card);color:#fff}.so-m.us small{color:#d9d1ff}
 .so-m.them{padding-left:7px;background:var(--panel2);box-shadow:inset 3px 0 0 var(--fire)}.so-m.them small{color:var(--muted)}
+.so-m.bench{background:transparent;outline:1px dashed color-mix(in srgb,var(--muted) 55%,transparent);outline-offset:-1px}
+.so-m.hit{outline:3px solid var(--lime);outline-offset:-1px}
+.sorow{gap:6px;margin-top:8px}.sorow .qpl{margin-right:4px}
+.spopts{margin:0 0 14px}
 @media(max-width:600px){.so-r{grid-template-columns:minmax(0,1fr) 2.6em minmax(0,1fr);gap:4px}.so-v{font-size:19px}.so-m{padding-right:6px;font-size:14px}.so-m.us{padding-left:6px}.so-m b{font-size:14px}.so-m small{font-size:12px}.sopanel{padding:6px}}
 footer{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 40px;color:var(--muted);font-size:13px}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;z-index:70}
 .toast.on{opacity:1}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 @media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted);font-size:13px}.stack td:empty{display:none}
- .card{grid-template-columns:84px minmax(0,1fr)}.strip{display:none}.lr{grid-template-columns:3em 36px minmax(0,1fr) auto;gap:8px}.scene .mon-f{right:6%}}
+ .card{grid-template-columns:84px minmax(0,1fr)}.strip{display:none}.scene .mon-f{right:6%}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -303,12 +300,12 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 40px;color:var(--m
 <main id="view"><p class="lede">Loading the team sheet…</p></main>
 <footer>Base stats: Serebii's Champions dex. Usage: Pikalytics Reg M-D, read 4 Dec 2026. Damage uses the Gen 9 formula with Champions stat points; threat spreads are estimates you can edit. Game plan from CybertronVGC's video. Sprites: Pokémon Showdown's gen5 set, including Smogon community art; Pokémon © Nintendo, Creatures, GAME FREAK. Non-commercial fan tool.</footer>
 <div class="toast" id="toast" role="status"></div>
-<script src="js/data.js?v=20261205-1"></script>
-<script src="js/meta.js?v=20261205-1"></script>
-<script src="js/sprites.js?v=20261205-1"></script>
-<script src="js/calc.js?v=20261205-1"></script>
-<script src="js/ac.js?v=20261205-1"></script>
-<script src="js/app.js?v=20261205-1"></script>
+<script src="js/data.js?v=20261205-2"></script>
+<script src="js/meta.js?v=20261205-2"></script>
+<script src="js/sprites.js?v=20261205-2"></script>
+<script src="js/calc.js?v=20261205-2"></script>
+<script src="js/ac.js?v=20261205-2"></script>
+<script src="js/app.js?v=20261205-2"></script>
 <script>/* Deploy check. Every ?v= tag above matches data-v on <html>: bump them all together on each deploy.
    GitHub Pages lets browsers reuse this page for 10 minutes; if the server already has a newer version, reload once to load it. */
 fetch(location.pathname, { cache: 'no-store' }).then(r => r.ok ? r.text() : '').then(t => {

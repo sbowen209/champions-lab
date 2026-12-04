@@ -191,63 +191,106 @@ function renderTeam() {
 /* =========================================================
    SPEED
    ========================================================= */
-const SPD = store.get('spd', { ourTW: false, theirTW: false, tr: false, icy: false, all: false, custom: null });
-function speedEntries() {
-  const out = [];
-  team.forEach(s => {
-    const b = teamMon(s, false), o = { tailwind: SPD.ourTW };
-    out.push({ side: 'us', sp: s.species, label: `${s.nature}, ${s.sp[5]} Spe SP`, v: Calc.speedOf(b, o) });
-    if (s.mega) out.push({ side: 'us', sp: s.mega, label: 'after Mega Evolving', v: Calc.speedOf(teamMon(s, true), o) });
-    if (s.ability === 'Unburden') out.push({ side: 'us', sp: s.species, label: 'Unburden active (Seed consumed)', v: Calc.speedOf(b, { ...o, unburden: true }) });
-    if (s.ability === 'Battle Bond') out.push({ side: 'us', sp: s.species, label: '+1 after a Battle Bond KO', v: Calc.speedOf({ ...b, boosts: { spe: 1 } }, o) });
-  });
-  const o = { tailwind: SPD.theirTW, stage: SPD.icy ? -1 : 0 };
-  KEYS.forEach(k => {
-    const t = THREATS[k], m = threatMon(k), u = usageOf(k), est = Calc.speedOf(m, o);
-    out.push({ side: 'them', sp: t.species, label: `${t.nature}, ${t.sp[5]} Spe SP (est.)${u ? ' · ' + u.toFixed(1) + '% usage' : ''}`, v: est, key: k });
-    if (SPD.all) [['Timid', 32, 'max speed, + nature'], ['Hardy', 32, 'max speed, neutral'], ['Hardy', 0, 'no speed investment'], ['Brave', 0, 'minimum speed (Trick Room)']].forEach(([nat, sp, lbl]) => {
-      const v = Calc.speedOf({ ...m, nature: nat, sp: [...m.sp.slice(0, 5), sp], item: m.item === 'Choice Scarf' ? '(none)' : m.item }, o);
-      if (v !== est) out.push({ side: 'them', sp: t.species, label: lbl, v, bench: true });
-    });
-  });
-  if (SPD.custom && DEX[SPD.custom.species]) {
-    const c = SPD.custom;
-    out.push({ side: 'custom', sp: c.species, label: `your check: ${c.nature}, ${c.spe} SP${c.scarf ? ', Scarf' : ''}${c.tw ? ', Tailwind' : ''}`, v: Calc.speedOf({ species: c.species, nature: c.nature, sp: [0, 0, 0, 0, 0, +c.spe || 0], item: c.scarf ? 'Choice Scarf' : '', boosts: {} }, { tailwind: c.tw }) });
-  }
-  out.sort((a, b) => SPD.tr ? a.v - b.v : b.v - a.v);
+const SPD = { ourTW: false, theirTW: false, tr: false, icy: false, all: false, custom: null, weather: 'none', theirBase: false, ...store.get('spd', {}) };
+// Speed states of your team that you can show or hide. Speed tiers and the Team preview speed order share them.
+SPD.show = { pre: true, mega: true, unburden: true, bond: true, ...(SPD.show || {}) };
+const saveSPD = () => store.set('spd', SPD);
+const WEATHER_SPEED = { 'Swift Swim': 'rain', Chlorophyll: 'sun', 'Sand Rush': 'sand', 'Slush Rush': 'snow' };
+// What changed a Pokémon's speed. o: the Calc.speedOf options it was measured with.
+function speedNotes(m, o = {}) {
+  const n = [];
+  if (m.item === 'Choice Scarf') n.push('Scarf');
+  if (o.weather && WEATHER_SPEED[m.ability] === o.weather) n.push(m.ability);
+  if (o.unburden) n.push(`Unburden (${m.item} used)`);
+  if (o.stage) n.push(`${o.stage > 0 ? '+' : '−'}${Math.abs(o.stage)} Icy Wind`);
+  if (o.tailwind) n.push('Tailwind');
+  if (m.guess) n.push('guessed set, rough speed');
+  return n;
+}
+// Every speed state of one of your Pokémon: before and after Mega, Unburden once its Seed is used, +1 from a Battle Bond KO.
+// mega: 'both' lists both forms (Speed tiers); true / false lists one (Team preview's "Your Mega" switch).
+const STATE_HAS = { pre: s => !!s.mega, mega: s => !!s.mega, unburden: s => s.ability === 'Unburden', bond: s => s.ability === 'Battle Bond' };
+const STATE_LABEL = { pre: s => `${disp(s.species)} before Mega`, mega: s => disp(s.mega), unburden: s => `Unburden ${disp(s.species)}`, bond: s => `Battle Bond ${disp(s.species)}` };
+function teamStates(s, mega = 'both') {
+  const b = teamMon(s, false), on = k => SPD.show[k] !== false, out = [];
+  if (!s.mega) out.push({ m: b, line: '' });
+  else if (mega === 'both') { if (on('pre')) out.push({ m: b, line: 'before Mega Evolving' }); if (on('mega')) out.push({ m: teamMon(s, true), line: '' }); }
+  else out.push({ m: teamMon(s, mega), line: '' });
+  if (STATE_HAS.unburden(s) && on('unburden')) out.push({ m: b, line: '', unburden: true, extra: STATE_LABEL.unburden(s) });
+  if (STATE_HAS.bond(s) && on('bond')) out.push({ m: { ...b, boosts: { ...b.boosts, spe: (b.boosts?.spe || 0) + 1 } }, line: '+1 after a Battle Bond KO', extra: STATE_LABEL.bond(s) });
   return out;
 }
-function renderSpeed() {
-  const list = speedEntries(), top = Math.max(...list.map(x => x.v));
-  const usSpeeds = new Set(list.filter(x => x.side === 'us').map(x => x.v));
-  const chk = (k, l) => `<label class="chk"><input type="checkbox" data-s="${k}" ${SPD[k] ? 'checked' : ''}> ${l}</label>`;
+const stateChips = keys => keys.filter(k => team.some(STATE_HAS[k])).map(k => `<button class="tgl sm" data-sv="${k}" aria-pressed="${SPD.show[k] !== false}">${esc(STATE_LABEL[k](team.find(STATE_HAS[k])))}</button>`).join('');
+// "outspeeds 4 of yours": how many of the other side's speeds this one moves before. Trick Room flips it.
+function vsLine(v, others, tr, noun) {
+  if (!others.length) return '';
+  const n = others.filter(x => tr ? v < x : v > x).length, t = others.filter(x => x === v).length, meta = noun === 'meta sets';
+  if (n === others.length) return `${tr ? 'moves before' : 'outspeeds'} ${meta ? 'all meta sets' : 'all of ' + noun}`;
+  if (!n && !t) return `${tr ? 'moves after' : 'slower than'} ${meta ? 'all meta sets' : 'all of ' + noun}`;
+  return `${tr ? 'moves before' : 'outspeeds'} ${n} of ${meta ? others.length + ' meta sets' : noun}${t ? `, ties ${t}` : ''}`;
+}
+// The speed order both tabs draw: yours left (violet), theirs right (orange edge), one move order from the top.
+// Equal speeds share a row, so a tie between the sides sits side by side. Entry: { side, sp, v, line, cls, est }.
+function speedLanes(list, tr) {
+  const vs = [...new Set(list.map(e => e.v))].sort((a, b) => tr ? a - b : b - a);
+  const ent = e => `<div class="so-m ${e.side}${e.cls ? ' ' + e.cls : ''}">${spr(e.sp, 34, { align: 'center' })}<span><b>${esc(disp(e.sp))}</b><span class="vh"> (${e.side === 'us' ? 'yours' : 'theirs'}), Speed ${e.v}${e.est ? ', estimated' : ''}.</span>${e.line ? `<small>${esc(e.line)}</small>` : ''}</span></div>`;
+  const rows = vs.map(v => { const u = list.filter(e => e.v === v && e.side === 'us'), t = list.filter(e => e.v === v && e.side !== 'us'), tie = u.length && t.length;
+    return `<div class="so-r${tie ? ' tie' : ''}"><div class="so-l us">${u.map(ent).join('')}</div><div class="so-v num" aria-hidden="true">${v}${tie ? '<small>tie</small>' : ''}</div><div class="so-l them">${t.map(ent).join('')}</div></div>`; }).join('');
+  return `<div class="so"><div class="so-r so-hd" aria-hidden="true"><span>Yours</span><span>Speed</span><span>Theirs</span></div>${rows}</div>`;
+}
+function speedEntries() {
+  const w = SPD.weather, oUs = { tailwind: SPD.ourTW, weather: w }, oThem = { tailwind: SPD.theirTW, stage: SPD.icy ? -1 : 0, weather: w };
+  const us = team.flatMap(s => teamStates(s, 'both').map(st => { const o = { ...oUs, unburden: !!st.unburden }; return { m: st.m, v: Calc.speedOf(st.m, o), o, pre: st.line }; }));
+  const them = [];
+  KEYS.forEach(k => {
+    const t = THREATS[k], m = threatMon(k), u = usageOf(k), est = Calc.speedOf(m, oThem);
+    them.push({ m, v: est, o: oThem, meta: true, pre: `${t.nature}, ${t.sp[5]} Spe SP (est.)${u ? ' · ' + u.toFixed(1) + '% usage' : ''}` });
+    if (SPD.all) [['Timid', 32, 'max speed, + nature'], ['Hardy', 32, 'max speed, neutral'], ['Hardy', 0, 'no speed investment'], ['Brave', 0, 'minimum speed (Trick Room)']].forEach(([nat, sp, lbl]) => {
+      const bm = { ...m, nature: nat, sp: [...m.sp.slice(0, 5), sp], item: m.item === 'Choice Scarf' ? '(none)' : m.item }, v = Calc.speedOf(bm, oThem);
+      if (v !== est) them.push({ m: bm, v, o: oThem, pre: 'benchmark: ' + lbl, cls: 'bench' });
+    });
+  });
+  if (SPD.theirBase) { // the base form of each Mega meta set, for when they don't Mega Evolve
+    const have = new Set(KEYS.map(k => THREATS[k].species));
+    KEYS.forEach(k => { const sp = THREATS[k].species, b = megaBase(sp); if (!isMega(sp) || have.has(b)) return; have.add(b); const m = formSet(b); if (m) them.push({ m, v: Calc.speedOf(m, oThem), o: oThem, pre: `no Mega: ${m.nature}, ${m.sp[5]} Spe SP (est.)`, cls: 'bench' }); });
+  }
+  if (SPD.custom && DEX[SPD.custom.species]) {
+    const c = SPD.custom, m = { species: c.species, nature: c.nature, sp: [0, 0, 0, 0, 0, +c.spe || 0], item: c.scarf ? 'Choice Scarf' : '', boosts: {} }, o = { tailwind: c.tw };
+    them.push({ m, v: Calc.speedOf(m, o), o, pre: `your check: ${c.nature}, ${c.spe} Spe SP`, cls: 'hit' });
+  }
+  const metaV = them.filter(e => e.meta).map(e => e.v);
+  return [...us.map(e => ({ side: 'us', sp: e.m.species, v: e.v, line: [e.pre, ...speedNotes(e.m, e.o), vsLine(e.v, metaV, SPD.tr, 'meta sets')].filter(Boolean).join(' · ') })),
+    ...them.map(e => ({ side: 'them', sp: e.m.species, v: e.v, cls: e.cls, est: e.m.guess, line: [e.pre, ...speedNotes(e.m, e.o)].filter(Boolean).join(' · ') }))];
+}
+function renderSpeed(focusSel) {
+  const tg = (k, l, t) => `<button class="tgl" data-s="${k}" aria-pressed="${!!SPD[k]}"${t ? ` title="${esc(t)}"` : ''}>${l}</button>`;
   const c = SPD.custom || { species: 'Garchomp', nature: 'Jolly', spe: 32, scarf: false, tw: false };
   view.innerHTML = `
-  <div class="lead-in"><h2>Speed tiers</h2><p class="lede">Your Pokémon (violet) against every meta set at its estimated spread. Toggle Tailwind, Icy Wind and Trick Room to watch the order flip. Priority moves (Fake Out, Water Shuriken, Grassy Glide, Sucker Punch, Prankster Tailwind) skip this order.</p></div>
-  <div class="fieldbar">${chk('ourTW', 'Your Tailwind')}${chk('theirTW', 'Their Tailwind')}${chk('icy', 'Icy Wind hit them (−1)')}${chk('tr', 'Trick Room (slowest first)')}${chk('all', 'All speed benchmarks')}</div>
+  <div class="lead-in"><h2>Speed tiers</h2><p class="lede">Your team (left, violet) against every meta set (right) in one move order, ${SPD.tr ? '<b>slowest first under Trick Room</b>' : 'fastest first'}. Equal speeds share a row. Priority moves (Fake Out, Water Shuriken, Grassy Glide, Sucker Punch, Prankster Tailwind) skip this order. Meta spreads are estimates.</p></div>
+  <div class="fieldbar">${tg('ourTW', 'Your Tailwind', 'Doubles your side\'s Speed')}${tg('theirTW', 'Their Tailwind', 'Doubles their side\'s Speed')}${tg('icy', 'Icy Wind hit them (−1)')}${tg('tr', 'Trick Room', 'Slowest moves first')}
+   <label class="f">Weather<select id="spW">${[['none', 'None'], ['sun', 'Sun'], ['rain', 'Rain'], ['sand', 'Sand'], ['snow', 'Snow']].map(([v, l]) => `<option value="${v}"${SPD.weather === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
+  <div class="megabar spopts"><div class="qp"><span class="qpl">Your speed states (each is its own row)</span><div class="qprow">${stateChips(['pre', 'mega', 'unburden', 'bond'])}</div></div>
+   <div class="qp"><span class="qpl">Extra rows for them</span><div class="qprow">${tg('theirBase', 'Non-Mega forms', 'The base form of each Mega meta set, for when they don\'t Mega Evolve')}${tg('all', 'Speed benchmarks', 'Max speed, neutral, no investment and minimum speed for every meta set')}</div></div></div>
   <div class="panel checker"><div class="ck-spr" id="ckSpr">${spr(c.species, 64, { align: 'center' })}</div>
     <label class="f grow">Check any Pokémon<input id="cSp" value="${esc(disp(c.species))}"></label>
     <label class="f">Nature<select id="cNat">${natOpts(c.nature)}</select></label>
     <label class="f">Spe SP<input type="number" id="cSpe" min="0" max="32" value="${c.spe}"></label>
     <label class="chk"><input type="checkbox" id="cScarf" ${c.scarf ? 'checked' : ''}> Scarf</label>
     <label class="chk"><input type="checkbox" id="cTw" ${c.tw ? 'checked' : ''}> Tailwind</label>
-    <button id="cAdd" class="pri">Place on ladder</button>${SPD.custom ? '<button id="cClr">Clear</button>' : ''}
+    <button id="cAdd" class="pri">Place in the order</button>${SPD.custom ? '<button id="cClr">Clear</button>' : ''}
   </div>
-  <div class="ladder">${list.map(x => {
-    const tie = x.side !== 'us' && usSpeeds.has(x.v);
-    return `<div class="lr ${x.side === 'us' ? 'ours' : ''} ${tie ? 'tie' : ''} ${x.side === 'custom' ? 'hit' : ''}">
-      <span class="spd">${x.v}</span>${spr(x.sp, 44, { align: 'center' })}
-      <div class="lrb"><div><strong>${esc(disp(x.sp))}</strong> <span class="lbl">${esc(x.label)}${tie ? ' · speed tie with you' : ''}</span></div><div class="sb"><i style="width:${(x.v / top * 100).toFixed(1)}%"></i></div></div>
-      <span class="tag">${x.side === 'us' ? 'You' : x.side === 'custom' ? 'Check' : x.bench ? 'Benchmark' : 'Meta'}</span></div>`;
-  }).join('')}</div>`;
-  $$('[data-s]', view).forEach(i => i.onchange = () => { SPD[i.dataset.s] = i.checked; store.set('spd', SPD); renderSpeed(); });
+  <div class="panel sopanel">${speedLanes(speedEntries(), SPD.tr)}</div>`;
+  $$('[data-s]', view).forEach(b => b.onclick = () => { SPD[b.dataset.s] = !SPD[b.dataset.s]; saveSPD(); renderSpeed(`[data-s="${b.dataset.s}"]`); });
+  $$('[data-sv]', view).forEach(b => b.onclick = () => { SPD.show[b.dataset.sv] = SPD.show[b.dataset.sv] === false; saveSPD(); renderSpeed(`[data-sv="${b.dataset.sv}"]`); });
+  $('#spW').onchange = e => { SPD.weather = e.target.value; saveSPD(); renderSpeed('#spW'); };
   let picked = c.species;
   acSpecies($('#cSp'), n => { picked = n; $('#ckSpr').innerHTML = spr(n, 64, { align: 'center' }); const k = exactThreat(n); if (k) { $('#cNat').value = THREATS[k].nature; $('#cSpe').value = THREATS[k].sp[5]; } });
   $('#cAdd').onclick = () => {
     SPD.custom = { species: picked, nature: $('#cNat').value, spe: Math.max(0, Math.min(32, +$('#cSpe').value || 0)), scarf: $('#cScarf').checked, tw: $('#cTw').checked };
-    store.set('spd', SPD); renderSpeed(); $('.lr.hit')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    saveSPD(); renderSpeed(); $('.so-m.hit')?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
-  if ($('#cClr')) $('#cClr').onclick = () => { SPD.custom = null; store.set('spd', SPD); renderSpeed(); };
+  if ($('#cClr')) $('#cClr').onclick = () => { SPD.custom = null; saveSPD(); renderSpeed(); };
+  if (focusSel) $(focusSel)?.focus({ preventScroll: true });
 }
 
 /* =========================================================
@@ -804,32 +847,23 @@ const SEED_TERRAIN = { 'Grassy Seed': 'grassy', 'Psychic Seed': 'psychic', 'Elec
 const pvBurden = m => m.ability === 'Unburden' && SEED_TERRAIN[m.item] === PQ.terrain;
 const pvSpe = (m, side) => Calc.speedOf(m, { weather: pqWeather(), tailwind: side === 'us' ? PQ.twUs : PQ.twThem, unburden: pvBurden(m) });
 const moveFirst = (a, b) => a === b ? 0 : (PQ.tr ? a < b : a > b) ? 1 : -1; // 1: speed a moves before speed b
-function speNotes(m, side) {
-  const w = pqWeather(), ab = m.ability, n = [];
-  if (isMega(m.species)) n.push('Mega');
-  if (m.item === 'Choice Scarf') n.push('Scarf');
-  if ((ab === 'Swift Swim' && w === 'rain') || (ab === 'Chlorophyll' && w === 'sun') || (ab === 'Sand Rush' && w === 'sand') || (ab === 'Slush Rush' && w === 'snow')) n.push(ab);
-  if (pvBurden(m)) n.push('Unburden');
-  if (side === 'us' ? PQ.twUs : PQ.twThem) n.push('Tailwind');
-  if (m.guess) n.push('guessed set, rough speed');
-  return n;
-}
-// Both teams in one move order. Equal speeds share a row, so a tie between the teams sits side by side.
-function speedOrderHTML(opps, ours) {
-  const us = ours.map(y => ({ side: 'us', m: y.m, v: pvSpe(y.m, 'us') })), them = opps.map(o => ({ side: 'them', m: o.m, v: pvSpe(o.m, 'them') }));
-  const vs = [...new Set([...us, ...them].map(e => e.v))].sort((a, b) => PQ.tr ? a - b : b - a);
-  const vsText = e => {
-    const other = e.side === 'us' ? them : us, n = other.filter(o => moveFirst(e.v, o.v) > 0).length, t = other.filter(o => o.v === e.v).length, who = e.side === 'us' ? 'theirs' : 'yours';
-    if (!other.length) return '';
-    if (n === other.length) return `${PQ.tr ? 'moves before' : 'outspeeds'} all of ${who}`;
-    if (!n && !t) return `${PQ.tr ? 'moves after' : 'slower than'} all of ${who}`;
-    return `${PQ.tr ? 'moves before' : 'outspeeds'} ${n} of ${who}${t ? `, ties ${t}` : ''}`;
-  };
-  const ent = e => { const nm = disp(e.m.species), notes = speNotes(e.m, e.side), line = [vsText(e), ...notes].filter(Boolean).join(' · ');
-    return `<div class="so-m ${e.side}">${spr(e.m.species, 34, { align: 'center' })}<span><b>${esc(nm)}</b><span class="vh"> (${e.side === 'us' ? 'yours' : 'theirs'}), Speed ${e.v}${e.m.guess ? ', estimated' : ''}.</span><small>${esc(line)}</small></span></div>`; };
-  const rows = vs.map(v => { const u = us.filter(e => e.v === v), t = them.filter(e => e.v === v), tie = u.length && t.length;
-    return `<div class="so-r${tie ? ' tie' : ''}"><div class="so-l us">${u.map(ent).join('')}</div><div class="so-v num" aria-hidden="true">${v}${tie ? '<small>tie</small>' : ''}</div><div class="so-l them">${t.map(ent).join('')}</div></div>`; }).join('');
-  return `<div class="so"><div class="so-r so-hd" aria-hidden="true"><span>Yours</span><span>Speed</span><span>Theirs</span></div>${rows}</div>`;
+// Team preview's speed order: your six (Heatran as the "Your Mega" switch has it) plus the speed states switched on
+// (Unburden Sneasler, Battle Bond Greninja), against their entered Pokémon in their Mega-toggled forms.
+function speedOrderHTML(opps) {
+  const w = pqWeather(), oUs = { weather: w, tailwind: PQ.twUs }, oThem = { weather: w, tailwind: PQ.twThem }, us = [];
+  team.forEach(s => teamStates(s, PQ.myMega).forEach(st => {
+    if (st.unburden && pvBurden(st.m)) return; // the terrain above already used the Seed: the main row is the Unburden one
+    const o = { ...oUs, unburden: !!st.unburden || pvBurden(st.m) };
+    us.push({ m: st.m, v: Calc.speedOf(st.m, o), o, pre: st.line, extra: st.extra });
+  }));
+  const them = opps.map(x => ({ m: x.m, v: pvSpe(x.m, 'them'), o: { ...oThem, unburden: pvBurden(x.m) } }));
+  const mainV = us.filter(e => !e.extra).map(e => e.v), themV = them.map(e => e.v);
+  // their counts are against your six; when one beats all six, name the extra rows (Unburden Sneasler...) that still beat it
+  const beatenBy = v => { if (!mainV.every(x => moveFirst(v, x) > 0)) return ''; const x = us.filter(e => e.extra && moveFirst(e.v, v) > 0).map(e => e.extra); return x.length ? `${PQ.tr ? 'but moves after' : 'but not'} ${x.join(' or ')}` : ''; };
+  return speedLanes([
+    ...us.map(e => ({ side: 'us', sp: e.m.species, v: e.v, line: [e.pre, ...speedNotes(e.m, e.o), vsLine(e.v, themV, PQ.tr, 'theirs')].filter(Boolean).join(' · ') })),
+    ...them.map(e => ({ side: 'them', sp: e.m.species, v: e.v, est: e.m.guess, line: [...speedNotes(e.m, e.o), vsLine(e.v, mainV, PQ.tr, 'yours'), beatenBy(e.v)].filter(Boolean).join(' · ') }))
+  ], PQ.tr);
 }
 function pvOpen(dir, slot, id, move) {
   const opp = pvMon(slot), ti = team.findIndex(s => s.id === id); if (!opp || ti < 0) return;
@@ -883,8 +917,9 @@ function renderPvCalc() {
    <div class="panel pgwrap">${grid}</div>
    <section class="tight" id="pvSpd"><div class="row"><h3>Speed order</h3><span class="sp"></span>
      ${tg('twUs', 'Your Tailwind', 'Doubles your side\'s Speed')}${tg('twThem', 'Their Tailwind', 'Doubles their side\'s Speed')}${tg('tr', 'Trick Room', 'Slowest moves first')}</div>
+    ${stateChips(['unburden', 'bond']) ? `<div class="row sorow"><span class="qpl">Extra rows for</span>${stateChips(['unburden', 'bond'])}</div>` : ''}
     <p class="desc">${PQ.tr ? '<b>Trick Room: slowest moves first.</b>' : 'Fastest first.'} Both teams in move order, with the Megas, weather and terrain above. Priority moves (Fake Out, Water Shuriken, Grassy Glide, Sucker Punch, Prankster Tailwind) skip the order. Their spreads are estimates; change one in the quick calc.</p>
-    <div class="panel sopanel">${speedOrderHTML(opps, ours)}</div></section>
+    <div class="panel sopanel">${speedOrderHTML(opps)}</div></section>
    <div class="panel qc" id="pvQ">
     <div class="row"><h3>Quick calc</h3><span class="sp"></span><button class="pri" id="qcFull">Open in full calc</button></div>
     <div class="qpick"><div class="qp"><span class="qpl">Their Pokémon</span><div class="qprow">${opps.map(z => oppBtn(z, 'sprb')).join('')}</div></div>
@@ -907,6 +942,7 @@ function renderPvCalc() {
   $$('[data-qf]', box).forEach(el => el.onchange = () => { PQ[el.dataset.qf] = el.type === 'checkbox' ? el.checked : el.value; savePQ(); renderPvCalc(); });
   $$('[data-qt]', box).forEach(b => b.onclick = () => { PQ[b.dataset.qt] = !PQ[b.dataset.qt]; savePQ(); renderPvCalc(); });
   $$('[data-mym]', box).forEach(b => b.onclick = () => { PQ.myMega = !PQ.myMega; savePQ(); renderPvCalc(); });
+  $$('[data-sv]', box).forEach(b => b.onclick = () => { SPD.show[b.dataset.sv] = SPD.show[b.dataset.sv] === false; saveSPD(); renderPvCalc(); });
   $$('[data-mg]', box).forEach(b => b.onclick = () => pvMegaClick(b));
   $$('[data-qo]', box).forEach(b => b.onclick = () => { PQ.opp = +b.dataset.qo; savePQ(); renderPvCalc(); if (b.dataset.go) pvScroll(); });
   $$('[data-qm]', box).forEach(b => b.onclick = () => { PQ.mine = b.dataset.qm; savePQ(); renderPvCalc(); if (b.dataset.go) pvScroll(); });
