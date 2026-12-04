@@ -4,6 +4,8 @@ A study tool for CybertronVGC's Mega Heatran team (Team ID `W9GY2UQ8G6`) in **Po
 
 Static site, no build step: open `index.html` or serve the folder (`python -m http.server`). Works on GitHub Pages as-is.
 
+Deploying: bump the version in `index.html` (`data-v` on `<html>` and every `?v=` tag, all the same value) before pushing, e.g. `sed -i 's/20261204-3/NEW/g' index.html`. Open pages then reload once to pick up the new files.
+
 ## What's in it
 
 | Tab | What it does |
