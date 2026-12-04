@@ -215,10 +215,10 @@ const GAMES = [
  {n:11, t:'2:02:29', label:'Volcarona / Kommo-o', opp:['Baxcalibur','Rillaboom','Volcarona','Basculegion','Kommo-o','Ninetales-Alola'], picks:['rillaboom','sneasler','heatran','greninja']}
 ];
 
-// Team-preview detection lists
+// Team-preview detection lists. Weather that only the Mega sets lists just the Mega (Charizard Y, Froslass), so the Mega toggle decides it.
 const DETECT = {
-  sun:['Charizard','Charizard-Mega-Y','Camerupt-Mega','Meganium-Mega','Torkoal'], rain:['Pelipper','Politoed'], sand:['Tyranitar','Tyranitar-Mega','Hippowdon'],
-  snow:['Froslass','Froslass-Mega','Ninetales-Alola','Abomasnow','Abomasnow-Mega'],
+  sun:['Charizard-Mega-Y','Camerupt-Mega','Meganium-Mega','Torkoal'], rain:['Pelipper','Politoed'], sand:['Tyranitar','Tyranitar-Mega','Hippowdon'],
+  snow:['Froslass-Mega','Ninetales-Alola','Abomasnow','Abomasnow-Mega'],
   trickRoom:['Farigiraf','Indeedee-F','Sinistcha','Armarouge','Hatterene','Camerupt-Mega'],
   tailwind:['Whimsicott','Talonflame','Pelipper','Salamence','Latios','Latias','Staraptor','Dragonite','Flamigo','Aerodactyl'],
   redirect:['Indeedee-F','Sinistcha','Amoonguss','Togekiss'],

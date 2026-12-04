@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-v="20261204-3">
+<html lang="en" data-v="20261205-1">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -68,7 +68,7 @@ label.f{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mu
 .chk.inv{color:#fff;background:transparent;border-color:rgba(255,255,255,.3)}.chk.inv:has(input:checked){background:rgba(255,255,255,.12)}
 /* sprites */
 .spr{position:relative;display:inline-block;flex:none;vertical-align:middle}
-.spr>i{position:absolute;background-image:url(assets/sprites.webp?v=20261204-3);background-repeat:no-repeat}
+.spr>i{position:absolute;background-image:url(assets/sprites.webp?v=20261205-1);background-repeat:no-repeat}
 .spr>i.px{image-rendering:pixelated}
 .spr.flip>i{transform:scaleX(-1)}
 .spr.fb::after{content:'M';position:absolute;right:0;top:0;font:700 10px/1 'Barlow Semi Condensed';background:var(--fire);color:#fff;border-radius:4px;padding:2px 3px}
@@ -256,6 +256,31 @@ details.qset summary::before{content:'▸';color:var(--violet);margin-right:6px}
 .qtw{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}.qtw label{flex:1 1 200px}.qtw input,.qtw select{width:100%}
 .spdline.q{flex-wrap:wrap;align-items:center;gap:4px 10px}
 .qh{display:flex;align-items:center;gap:6px;font:600 16px 'Barlow Semi Condensed';margin-top:12px}
+/* on/off switches (Megas, Tailwind, Trick Room): lime with a tick when on */
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+button.tgl{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:6px 14px;border-radius:999px;font:600 15px 'Barlow Semi Condensed',Barlow,sans-serif;background:var(--panel)}
+button.tgl.sm{padding:4px 11px;font-size:14px}
+button.tgl[aria-pressed=true]{background:var(--lime);border-color:color-mix(in srgb,var(--lime) 70%,#000);color:#1b1430}
+button.tgl[aria-pressed=true]::before{content:'✓';font-weight:700}
+.mtog{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}.mtog.l{justify-content:flex-start;margin-top:4px}.mtog.r{justify-content:flex-end;margin-top:4px}
+.mtog.cm{align-items:center;gap:6px;margin:0 0 8px}.mtog.cm .desc{margin:0}
+@media(max-width:600px){.mtog.l,.mtog.r{justify-content:center}}
+.megabar{display:flex;flex-wrap:wrap;gap:8px 28px;margin-top:12px}
+button.sprb.txt{padding:3px 12px;font:600 14px 'Barlow Semi Condensed'}
+/* speed order: both teams, one move order, yours left (violet) and theirs right (orange edge) */
+.sopanel{padding:8px 10px;margin-top:10px}
+.so{display:flex;flex-direction:column;gap:4px;max-width:780px;margin:0 auto}
+.so-r{display:grid;grid-template-columns:minmax(0,1fr) 3.2em minmax(0,1fr);gap:6px;align-items:center}
+.so-hd{font:600 13px Barlow;color:var(--muted)}.so-hd span:first-child{text-align:right}.so-hd span:nth-child(2){text-align:center}
+.so-v{text-align:center;font:700 22px/1 'Barlow Semi Condensed';font-variant-numeric:tabular-nums}
+.so-v small{display:block;font:700 11px/1.2 Barlow;color:var(--fire);text-transform:uppercase;letter-spacing:.04em}
+.so-r.tie .so-v{color:var(--fire)}
+.so-l{display:flex;flex-direction:column;gap:3px}.so-l.us{align-items:flex-end}.so-l.them{align-items:flex-start}
+.so-m{display:flex;align-items:center;gap:6px;max-width:100%;padding:3px 10px 3px 3px;border-radius:10px;line-height:1.2;font-size:15px}
+.so-m b{font:600 15px 'Barlow Semi Condensed'}.so-m small{display:block;font-size:12.5px}
+.so-m.us{flex-direction:row-reverse;text-align:right;padding:3px 3px 3px 10px;background:var(--card);color:#fff}.so-m.us small{color:#d9d1ff}
+.so-m.them{padding-left:7px;background:var(--panel2);box-shadow:inset 3px 0 0 var(--fire)}.so-m.them small{color:var(--muted)}
+@media(max-width:600px){.so-r{grid-template-columns:minmax(0,1fr) 2.6em minmax(0,1fr);gap:4px}.so-v{font-size:19px}.so-m{padding-right:6px;font-size:14px}.so-m.us{padding-left:6px}.so-m b{font-size:14px}.so-m small{font-size:12px}.sopanel{padding:6px}}
 footer{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 40px;color:var(--muted);font-size:13px}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;z-index:70}
 .toast.on{opacity:1}
@@ -278,12 +303,12 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px) 40px;color:var(--m
 <main id="view"><p class="lede">Loading the team sheet…</p></main>
 <footer>Base stats: Serebii's Champions dex. Usage: Pikalytics Reg M-D, read 4 Dec 2026. Damage uses the Gen 9 formula with Champions stat points; threat spreads are estimates you can edit. Game plan from CybertronVGC's video. Sprites: Pokémon Showdown's gen5 set, including Smogon community art; Pokémon © Nintendo, Creatures, GAME FREAK. Non-commercial fan tool.</footer>
 <div class="toast" id="toast" role="status"></div>
-<script src="js/data.js?v=20261204-3"></script>
-<script src="js/meta.js?v=20261204-3"></script>
-<script src="js/sprites.js?v=20261204-3"></script>
-<script src="js/calc.js?v=20261204-3"></script>
-<script src="js/ac.js?v=20261204-3"></script>
-<script src="js/app.js?v=20261204-3"></script>
+<script src="js/data.js?v=20261205-1"></script>
+<script src="js/meta.js?v=20261205-1"></script>
+<script src="js/sprites.js?v=20261205-1"></script>
+<script src="js/calc.js?v=20261205-1"></script>
+<script src="js/ac.js?v=20261205-1"></script>
+<script src="js/app.js?v=20261205-1"></script>
 <script>/* Deploy check. Every ?v= tag above matches data-v on <html>: bump them all together on each deploy.
    GitHub Pages lets browsers reuse this page for 10 minutes; if the server already has a newer version, reload once to load it. */
 fetch(location.pathname, { cache: 'no-store' }).then(r => r.ok ? r.text() : '').then(t => {

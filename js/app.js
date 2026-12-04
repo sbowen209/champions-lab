@@ -277,19 +277,41 @@ function loadSpecies(side, name) {
   const known = [...Search.knownMoves(name).keys()]; m.moves = known.length ? known.slice(0, 4) : m.moves;
   CS[P] = '';
 }
-// One-click rows: your six (Mega Heatran as its Mega) and the opponents entered in Team preview.
+// One-click rows: your six (your Mega as the "Your Mega" switch in Team preview has it) and the opponents entered in Team preview.
 function quickPicks(side) {
   const P = CS['preset' + side.toUpperCase()] || '', cur = CS[side].species;
-  const mine = team.map((s, i) => { const sp = teamMon(s, true).species; return `<button class="sprb" data-qp="t${i}" aria-pressed="${P.startsWith('t' + i)}" aria-label="Load your ${esc(disp(sp))}" title="Your ${esc(disp(sp))}">${spr(sp, 36, { align: 'center' })}</button>`; }).join('');
+  const mine = team.map((s, i) => { const sp = myMon(s).species; return `<button class="sprb" data-qp="t${i}" aria-pressed="${P.startsWith('t' + i)}" aria-label="Load your ${esc(disp(sp))}" title="Your ${esc(disp(sp))}">${spr(sp, 36, { align: 'center' })}</button>`; }).join('');
   const theirs = PV.map((n, i) => { const m = n ? pvMon(i) : null; return m ? `<button class="sprb" data-qp="p${i}" aria-pressed="${!P.startsWith('t') && m.species === cur}" aria-label="Load their ${esc(disp(m.species))}" title="Their ${esc(disp(m.species))}${m.guess ? ' (guessed set)' : ''}">${spr(m.species, 36, { align: 'center' })}</button>` : ''; }).join('');
   return `<div class="qps"><div class="qp"><span class="qpl">Your team</span><div class="qprow">${mine}</div></div>
     <div class="qp"><span class="qpl">Their team</span><div class="qprow">${theirs || '<a class="desc" href="#preview">Enter it in Team preview first</a>'}</div></div></div>`;
+}
+// Mega on/off for whatever is loaded on one side: one lime button per Mega form; pressing the lit one goes back to the base form.
+function calcMegaBtns(m) {
+  const b = megaBase(m.species), fs = megaForms(b); if (!fs.length) return '';
+  return `<div class="mtog l cm">${fs.map(f => `<button class="tgl sm" data-cm="${esc(f)}" aria-pressed="${m.species === f}" aria-label="${esc(disp(f))}" title="${esc(m.species === f ? `Mega Evolved. Click for ${disp(b)}.` : `Mega Evolve into ${disp(f)}`)}">${esc(megaLbl(f))}</button>`).join('')}<span class="desc">${isMega(m.species) ? 'Mega Evolved' : 'Base form'}</span></div>`;
+}
+// Switch one side between base form and a Mega, keeping its boosts, HP and status.
+// Your team uses its own set (and moves the "Your Mega" switch); a meta or guessed set uses that form's set; a custom one keeps its moves and spread.
+function calcMega(side, form) {
+  const P = 'preset' + side.toUpperCase(), m = CS[side], to = form || megaBase(m.species), pr = CS[P] || '';
+  if (to === m.species || !DEX[to]) return;
+  let n, np = '';
+  const ti = pr[0] === 't' ? +pr[1] : -1, s = team[ti];
+  if (s && (s.mega === to || s.species === to)) { const on = s.mega === to; n = teamMon(s, on); np = 't' + ti + (on ? 'm' : ''); PQ.myMega = on; savePQ(); }
+  else if (pr.startsWith('m:') || m.guess || m.from) { n = formSet(to); np = n.key ? 'm:' + n.key : ''; }
+  else {
+    n = clone(m); n.species = to; n.ability = (ABIL[to] || [m.ability])[0];
+    if (isMega(to)) n.item = 'Mega Stone'; else if (n.item === 'Mega Stone') n.item = [...Search.commonItems(to).keys()].find(x => x !== 'Mega Stone') || '(none)';
+  }
+  n.boosts = clone(m.boosts || {}); n.hpPct = m.hpPct ?? 100; n.status = m.status || '';
+  CS[side] = n; CS[P] = np; saveCalc();
 }
 function sidePanel(side) {
   const m = CS[side], st = Calc.statsOf(m) || {}, tot = (m.sp || []).reduce((a, b) => a + b, 0);
   const bo = k => `<select data-k="boost-${k}" aria-label="${STAT_LABEL[k]} boost">${[6,5,4,3,2,1,0,-1,-2,-3,-4,-5,-6].map(n => `<option value="${n}"${(m.boosts?.[k] || 0) === n ? ' selected' : ''}>${n > 0 ? '+' + n : n}</option>`).join('')}</select>`;
   return `<div class="panel side" data-side="${side}">
    <div class="sidehd">${spr(m.species, 64, { align: 'center' })}<div class="grow"><label class="f">${side === 'a' ? 'Attacker' : 'Defender'}<input data-ac="species" value="${esc(disp(m.species))}"></label><div class="tys">${types(m.species)} <span class="tag">Speed ${Calc.speedOf(m)}</span></div></div></div>
+   ${calcMegaBtns(m)}
    ${quickPicks(side)}
    <label class="f">Load a set<select data-k="preset">${presetOptions(CS['preset' + side.toUpperCase()])}</select></label>
    <div class="fields">
@@ -401,10 +423,11 @@ function renderCalc() {
     acSpecies($('[data-ac="species"]', p), name => { loadSpecies(side, name); if (side === 'a') CS.sel = 0; renderCalc(); });
     $$('[data-qp]', p).forEach(b => b.onclick = () => {
       const v = b.dataset.qp, i = +v.slice(1);
-      if (v[0] === 't') { CS[side] = teamMon(team[i], true); CS[P] = 't' + i + (team[i].mega ? 'm' : ''); toast(`Loaded your ${disp(CS[side].species)}`); }
+      if (v[0] === 't') { CS[side] = myMon(team[i]); CS[P] = myPreset(i); toast(`Loaded your ${disp(CS[side].species)}`); }
       else { const m = pvMon(i); if (!m) return; CS[side] = m; CS[P] = pvPreset(m); toast(`Loaded their ${disp(m.species)}${m.guess ? ' (guessed set)' : ''}`); }
       if (side === 'a') CS.sel = 0; saveCalc(); renderCalc();
     });
+    $$('[data-cm]', p).forEach(b => b.onclick = () => { calcMega(side, b.getAttribute('aria-pressed') === 'true' ? '' : b.dataset.cm); renderCalc(); $(`.side[data-side="${side}"] [data-cm="${CSS.escape(b.dataset.cm)}"]`)?.focus({ preventScroll: true }); });
     acItem($('[data-ac="item"]', p), () => CS[side].species, v => { CS[side].item = v; CS[P] = ''; refreshCalc(); });
     $$('[data-ac="move"]', p).forEach(inp => acMove(inp, () => CS[side].species, v => { const m = CS[side]; m.moves = m.moves || []; m.moves[+inp.dataset.j] = v; CS[P] = ''; refreshCalc(); }));
     const handler = e => {
@@ -484,12 +507,85 @@ function renderMatchups() {
    TEAM PREVIEW
    ========================================================= */
 let PV = store.get('pv', ['', '', '', '', '', '']);
+if (!Array.isArray(PV) || PV.length !== 6) PV = ['', '', '', '', '', ''];
+
+/* ---------- Mega forms ----------
+   Team preview shows base forms, and a team Mega Evolves at most one Pokémon.
+   MEGA_BASE: Mega form -> the species shown at team preview. MEGA_FORMS: that species -> its Mega forms. */
+const MEGA_BASE = {}, MEGA_FORMS = {};
+Object.keys(DEX).forEach(n => {
+  if (!/-Mega/.test(n)) return;
+  let b = baseName(n);
+  if (!DEX[b]) b = Object.keys(DEX).find(k => k.startsWith(b + '-') && !/-Mega/.test(k)); // Floette-Mega -> Floette-Eternal
+  if (b) { MEGA_BASE[n] = b; (MEGA_FORMS[b] = MEGA_FORMS[b] || []).push(n); }
+});
+['Tatsugiri-Droopy', 'Tatsugiri-Stretchy'].forEach(n => { if (DEX[n] && MEGA_FORMS.Tatsugiri) MEGA_FORMS[n] = MEGA_FORMS.Tatsugiri; });
+const isMega = n => !!MEGA_BASE[n];
+const megaBase = n => MEGA_BASE[n] || n;
+const megaForms = n => MEGA_FORMS[megaBase(n)] || [];
+const megaLbl = f => { const m = f.match(/-Mega-([XYZ])$/); return m ? 'Mega ' + m[1] : 'Mega'; };
+// The Mega form a species most likely uses: its meta set's form, else a form with a meta set, else the first.
+const likelyForm = b => { const fs = megaForms(b), k = SPECIES_TO_THREAT[b]; return fs.find(f => k && THREATS[k].species === f) || fs.find(f => exactThreat(f)) || fs[0]; };
+// How often it holds its Mega Stone (Pikalytics item %); 50 when there is no item data but its meta set is the Mega.
+const megaChance = b => { if (!megaForms(b).length) return 0; const c = Search.commonItems(b).get('Mega Stone'); if (c != null) return c; const k = SPECIES_TO_THREAT[b]; return k && isMega(THREATS[k].species) ? 50 : 0; };
+// The set for exactly this form: its own meta set; else the base <-> Mega meta set switched to this form; else a guessed set.
+function formSet(sp) {
+  if (!DEX[sp]) return null;
+  const k = exactThreat(sp); if (k) return threatMon(k);
+  const k2 = SPECIES_TO_THREAT[sp] || SPECIES_TO_THREAT[megaBase(sp)];
+  if (k2 && !(isMega(sp) && isMega(THREATS[k2].species))) {
+    const m = threatMon(k2); delete m.key;
+    m.from = m.species; m.species = sp; m.ability = (ABIL[sp] || [m.ability])[0]; m.boosts = {};
+    if (isMega(sp)) m.item = 'Mega Stone';
+    else if (m.item === 'Mega Stone') m.item = [...Search.commonItems(sp).keys()].find(x => x !== 'Mega Stone') || '(none)';
+    return m;
+  }
+  return guessSet(sp);
+}
+// The most likely set for a typed name: a base name maps to its meta set, which may be the Mega. A named Mega form is exactly that form.
 function oppSet(name) {
   const n = (name || '').trim(); if (!n) return null;
+  if (isMega(n)) return formSet(n);
   const k = SPECIES_TO_THREAT[n] || SPECIES_TO_THREAT[baseName(n)];
   if (k) return threatMon(k);
   if (DEX[n]) return guessSet(n);
   const b = Search.bestSpecies(n); return b ? oppSet(b) : null;
+}
+// Their Mega: { slot, form, user }. slot -1 = none. user = chosen by hand, so it stays put while you type the rest.
+let PVM = store.get('pvm', null);
+const savePV = () => { store.set('pv', PV); store.set('pvm', PVM); };
+const pvMegaValid = () => PVM.slot >= 0 && !!PV[PVM.slot] && megaForms(PV[PVM.slot]).includes(PVM.form);
+const pvForm = i => !PV[i] ? '' : PVM.slot === i && pvMegaValid() ? PVM.form : PV[i];
+// Until you pick by hand, their Mega is the entered Pokémon that most often holds its stone (at least half the time).
+function pvAutoMega() {
+  if (PVM.user && (PVM.slot < 0 || pvMegaValid())) return;
+  let best = -1, bc = 49;
+  PV.forEach((b, i) => { const c = b ? megaChance(b) : 0; if (c > bc) { bc = c; best = i; } });
+  PVM = best >= 0 ? { slot: best, form: likelyForm(PV[best]), user: false } : { slot: -1, form: '', user: false };
+}
+// Put a typed or pasted name in slot i. A Mega form ("m zard y") is stored as its base form and becomes their Mega.
+function pvPut(i, name) {
+  PV[i] = name ? megaBase(name) : '';
+  if (isMega(name)) PVM = { slot: i, form: name, user: true };
+  pvAutoMega();
+}
+// Load a whole list. For his games, their Mega is the one the game label names ("Mega Salamence").
+function pvLoad(list, label) {
+  PV = [...list.map(megaBase), '', '', '', '', '', ''].slice(0, 6);
+  PVM = { slot: -1, form: '', user: false };
+  list.forEach((n, i) => { if (i < 6 && isMega(n) && PVM.slot < 0) PVM = { slot: i, form: n, user: true }; });
+  const lm = label && label.match(/Mega ([A-Z][\w-]*(?: [XYZ](?![\w]))?)/);
+  if (lm && PVM.slot < 0) { const f = Search.bestSpecies('Mega ' + lm[1]), i = f && isMega(f) ? PV.indexOf(megaBase(f)) : -1; if (i >= 0) PVM = { slot: i, form: f, user: true }; }
+  pvAutoMega(); savePV();
+}
+const pvSetMega = (i, f) => { PVM = PVM.slot === i && PVM.form === f ? { slot: -1, form: '', user: true } : { slot: i, form: f, user: true }; savePV(); };
+{ // older saves stored Mega names in the slots ("Charizard-Mega-Y"); keep them as base form + their Mega
+  const fresh = !PVM || typeof PVM.slot !== 'number';
+  if (fresh) PVM = { slot: -1, form: '', user: false };
+  PV = PV.map(n => DEX[n] ? n : (n && Search.bestSpecies(n)) || '')
+    .map((n, i) => { if (isMega(n)) { if (PVM.slot < 0) PVM = { slot: i, form: n, user: true }; return megaBase(n); } return n; });
+  if (fresh) pvAutoMega();
+  savePV();
 }
 // Off-meta species (no meta set): its Pikalytics moves if it has any, otherwise one strong STAB move per type,
 // with an offensive spread (fast ones max Speed, slow ones max HP). Shown as "guessed set" everywhere.
@@ -506,8 +602,8 @@ function guessSet(name) {
   return { species: sp, item: [...Search.commonItems(sp).keys()][0] || '(none)', ability: ab, nature: fast ? (ph ? 'Jolly' : 'Timid') : (ph ? 'Adamant' : 'Modest'),
     sp: sps, moves: [...new Set([...moves, 'Protect'])], boosts: {}, hpPct: 100, status: '', guess: true };
 }
-function analyse(names) {
-  const sets = names.map(oppSet).filter(Boolean);
+function analyse(list) {
+  const sets = list.filter(Boolean);
   const megaTran = teamMon(teamById('heatran'), true);
   const typed = sets.map(s => ({ s, t: DEX[s.species].types, n: s.species }));
   const inList = list => typed.filter(x => list.includes(x.n) || list.includes(baseName(x.n)) || list.includes(x.s.u));
@@ -580,19 +676,31 @@ function analyse(names) {
   const table = sets.map(s => ({ s, spe: Calc.speedOf(s),
     ans: ours.map(o => Calc.best(o, s, F)).filter(r => r && !r.immune).sort((a, b) => b.maxPct - a.maxPct)[0],
     dang: ours.map(o => Calc.best(s, o, F)).filter(Boolean).sort((a, b) => b.maxPct - a.maxPct)[0] }));
-  const bases = new Set(sets.map(s => baseName(s.species)));
-  const similar = GAMES.map(g => ({ g, n: g.opp.filter(o => bases.has(baseName((oppSet(o) || {}).species || o))).length })).filter(x => x.n >= 3).sort((a, b) => b.n - a.n);
+  const bases = new Set(sets.map(s => megaBase(s.species)));
+  const similar = GAMES.map(g => ({ g, n: g.opp.filter(o => bases.has(megaBase(o))).length })).filter(x => x.n >= 3).sort((a, b) => b.n - a.n);
   const wxs = [['sun', 'Sun', sun], ['rain', 'Rain', rain], ['sand', 'Sand', sand]].filter(x => x[2].length);
   const wx = wxs.length ? { w: wxs[0][0], who: names2(wxs[0][2]), also: wxs.slice(1).map(x => `${x[1]} (${names2(x[2])})`).join(', ') } : { w: 'none', who: '', also: '' };
   return { sets, flags, res, table, similar, wx };
 }
+// Mega on/off buttons for slot i, one per Mega form (Charizard gets Mega X and Mega Y). Lime = their Mega.
+const megaBtns = (i, cls = '', at = 'tile') => { const b = PV[i], sp = pvForm(i); return megaForms(b).map(f => `<button class="tgl ${cls}" data-mg="${i}" data-mf="${esc(f)}" data-at="${at}" aria-pressed="${sp === f}" aria-label="${esc(disp(f))}" title="${esc(sp === f ? `${disp(f)} is their Mega. Click to turn it off.` : `Make ${disp(f)} their Mega`)}">${esc(megaLbl(f))}</button>`).join(''); };
 function tile(v, i) {
-  const set = v ? oppSet(v) : null, sp = set ? set.species : null;
+  const sp = pvForm(i), mb = v ? megaBtns(i) : '';
   return `<div class="tile ${sp ? 'filled' : ''}">${sp ? `<button class="tcalc" data-q="${i}" aria-label="Calc ${esc(disp(sp))} against your team" title="Calc against your team">${spr(sp, 76)}<span class="tag">Calc</span></button>` : `<span class="spr ph" style="width:76px;height:76px">${i + 1}</span>`}
-    <input data-p="${i}" value="${sp ? esc(disp(sp)) : ''}" placeholder="Pokémon ${i + 1}" aria-label="Opponent ${i + 1}">
-    <div class="tys">${sp ? types(sp) : '&nbsp;'}</div>${sp ? `<button class="x" data-x="${i}" aria-label="Clear slot ${i + 1}">×</button>` : ''}</div>`;
+    <input data-p="${i}" value="${v ? esc(disp(v)) : ''}" placeholder="Pokémon ${i + 1}" aria-label="Opponent ${i + 1}">
+    <div class="tys">${sp ? types(sp) : '&nbsp;'}</div>${mb ? `<div class="mtog">${mb}</div>` : ''}${sp ? `<button class="x" data-x="${i}" aria-label="Clear slot ${i + 1}">×</button>` : ''}</div>`;
 }
-function fillFrom(i, list) { list.forEach((n, j) => { if (i + j < 6) PV[i + j] = n; }); store.set('pv', PV); }
+function megaNote() {
+  if (pvMegaValid()) return `Their Mega: <b>${esc(disp(PVM.form))}</b>${PVM.user ? '' : ' (most likely)'}. One Mega per team: press Mega on another tile to switch, or press it again for none. The advisor, calcs and speed order follow it.`;
+  return PV.some(b => b && megaForms(b).length) ? 'No Mega picked: everything is calculated in its base form. Press Mega on a tile to choose their Mega.' : '';
+}
+function fillFrom(i, list) { list.forEach((n, j) => { if (i + j < 6) pvPut(i + j, n); }); savePV(); }
+// Re-render the preview after a Mega change and put focus back on the button that was pressed.
+function pvMegaClick(b) {
+  const sel = `[data-mg="${b.dataset.mg}"][data-mf="${CSS.escape(b.dataset.mf)}"][data-at="${b.dataset.at}"]`;
+  if (b.dataset.mf) pvSetMega(+b.dataset.mg, b.dataset.mf); else { PVM = { slot: -1, form: '', user: true }; savePV(); }
+  renderPreview(); $(sel)?.focus({ preventScroll: true });
+}
 function renderPreview(focusSlot) {
   const ex = [...GAMES.map(g => [`g${g.n}`, `His game ${g.n}: ${g.label}`]), ...TOP_TEAMS.map((t, i) => [`t${i}`, `Top team: ${t[0]} (${t[1]})`])];
   view.innerHTML = `
@@ -604,31 +712,33 @@ function renderPreview(focusSlot) {
      <button id="pvClear">Clear</button></div>
    <div id="pvPaste" hidden><textarea id="pvTxt" rows="4" placeholder="Pokémon names separated by commas or new lines, or a full Showdown / Pokepaste export"></textarea><div class="row"><button id="pvFill" class="pri">Fill the slots</button><span class="desc">Tip: pasting a list straight into any slot works too.</span></div></div>
    <div class="opp">${PV.map(tile).join('')}</div>
+   <p class="desc pvmn">${megaNote()}</p>
   </div>
   <div id="pvOut"></div>`;
-  const taken = () => new Set(PV.filter(Boolean).map(n => (oppSet(n) || {}).species));
+  const taken = i => new Set(PV.flatMap((b, j) => j !== i && b ? [b, ...megaForms(b)] : []));
   $$('[data-p]', view).forEach(inp => {
     const i = +inp.dataset.p;
     acSpecies(inp, name => {
-      PV[i] = name; store.set('pv', PV);
+      pvPut(i, name); savePV();
       const next = PV.findIndex((v, j) => !v && j > i), wrap = PV.findIndex(v => !v);
       renderPreview(next >= 0 ? next : wrap);
-    }, { exclude: taken, allowEmpty: true,
+    }, { exclude: () => taken(i), allowEmpty: true,
       onPaste: (e, el) => { const t = (e.clipboardData || window.clipboardData).getData('text'); if (/[,\n;/]/.test(t)) { e.preventDefault(); const list = Search.parseTeam(t); if (list.length) { fillFrom(i, list); toast(`Filled ${list.length} Pokémon`); renderPreview(); } } } });
   });
-  $$('[data-x]', view).forEach(b => b.onclick = () => { PV[+b.dataset.x] = ''; PVX[+b.dataset.x] = null; store.set('pv', PV); store.set('pvx', PVX); renderPreview(+b.dataset.x); });
+  $$('[data-x]', view).forEach(b => b.onclick = () => { pvPut(+b.dataset.x, ''); PVX[+b.dataset.x] = null; savePV(); store.set('pvx', PVX); renderPreview(+b.dataset.x); });
+  $$('.opp [data-mg]', view).forEach(b => b.onclick = () => pvMegaClick(b));
   $$('[data-q]', view).forEach(b => b.onclick = () => { PQ.opp = +b.dataset.q; savePQ(); renderPvCalc(); pvScroll(); });
   $('#pvPasteBtn').onclick = e => { const p = $('#pvPaste'); p.hidden = !p.hidden; e.target.setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) $('#pvTxt').focus(); };
-  $('#pvFill').onclick = () => { const list = Search.parseTeam($('#pvTxt').value); if (!list.length) { toast('No Pokémon recognised'); return; } PV = ['', '', '', '', '', '']; fillFrom(0, list); toast(`Filled ${list.length} Pokémon`); renderPreview(); };
-  $('#pvEx').onchange = e => { const v = e.target.value; if (!v) return; const list = v[0] === 'g' ? GAMES.find(g => 'g' + g.n === v).opp : TOP_TEAMS[+v.slice(1)][2].split(', '); PV = [...list, '', '', '', '', '', ''].slice(0, 6); store.set('pv', PV); renderPreview(); };
-  $('#pvClear').onclick = () => { PV = ['', '', '', '', '', '']; PVX = [null, null, null, null, null, null]; store.set('pv', PV); store.set('pvx', PVX); renderPreview(0); };
+  $('#pvFill').onclick = () => { const list = Search.parseTeam($('#pvTxt').value); if (!list.length) { toast('No Pokémon recognised'); return; } pvLoad(list); toast(`Filled ${list.length} Pokémon`); renderPreview(); };
+  $('#pvEx').onchange = e => { const v = e.target.value; if (!v) return; if (v[0] === 'g') { const g = GAMES.find(x => 'g' + x.n === v); pvLoad(g.opp, g.label); } else pvLoad(TOP_TEAMS[+v.slice(1)][2].split(', ')); renderPreview(); };
+  $('#pvClear').onclick = () => { PV = ['', '', '', '', '', '']; PVX = [null, null, null, null, null, null]; PVM = { slot: -1, form: '', user: false }; savePV(); store.set('pvx', PVX); renderPreview(0); };
   renderPvOut();
   if (focusSlot !== undefined && focusSlot >= 0) $(`[data-p="${focusSlot}"]`)?.focus();
 }
 function renderPvOut() {
-  const out = $('#pvOut'), names = PV.filter(Boolean);
-  if (!names.length) { out.innerHTML = '<div class="empty" style="margin-top:14px">Add at least one opposing Pokémon. Try typing “zard”, “drago”, “m froslass”.</div>'; return; }
-  const A = analyse(names), top = A.res[0], max = Math.max(...A.res.map(r => r.sc)), min = Math.min(...A.res.map(r => r.sc));
+  const out = $('#pvOut'), sets = PV.map((b, i) => b ? formSet(pvForm(i)) : null).filter(Boolean);
+  if (!sets.length) { out.innerHTML = '<div class="empty" style="margin-top:14px">Add at least one opposing Pokémon. Try typing “zard”, “drago”, “m froslass”.</div>'; return; }
+  const A = analyse(sets), top = A.res[0], max = Math.max(...A.res.map(r => r.sc)), min = Math.min(...A.res.map(r => r.sc));
   pvAuto = A.wx;
   const nm = id => disp(teamMon(teamById(id), true).species);
   const tsp = id => teamMon(teamById(id), true).species;
@@ -645,7 +755,7 @@ function renderPvOut() {
      <ul>${r.why.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>`).join('')}</div>
    <p class="desc">Score = his lead rules + how hard your four hit their six minus how hard they hit you. Checked against his 11 games: it matches 36 of his 44 picks. ${esc(COMBO_TIP)}</p></section>
   <section><h3>Who answers what</h3><div class="scroll panel" style="margin-top:8px;padding:6px"><table class="stack"><thead><tr><th>Their Pokémon</th><th class="r">Speed</th><th>Your best answer</th><th>Their biggest hit on you</th></tr></thead><tbody>
-   ${A.table.map(r => `<tr><td>${pill(r.s.species)}${r.s.guess ? ' <span class="tag">guessed set</span>' : ''}</td><td class="r num">${r.spe}</td>
+   ${A.table.map(r => `<tr><td>${pill(r.s.species)}${r.s.guess ? ' <span class="tag">guessed set</span>' : ''}</td><td class="r num">${r.spe}${r.s.guess ? '?' : ''}</td>
     <td>${r.ans ? `<span class="mon">${spr(r.ans.A.species, 30, { align: 'center' })}${esc(r.ans.move)}: <b class="num">${pct(r.ans)}</b></span> ${koTag(r.ans.ko, true)}` : '—'}</td>
     <td>${r.dang ? `<span class="mon">${esc(r.dang.move)} → ${spr(r.dang.D.species, 30, { align: 'center' })}<b class="num">${pct(r.dang)}</b></span> ${koTag(r.dang.ko, false)}` : '—'}</td></tr>`).join('')}
   </tbody></table></div></section>
@@ -654,10 +764,11 @@ function renderPvOut() {
   renderPvCalc();
 }
 
-/* ---------- Team preview calcs: 6×6 grid + quick calc ---------- */
+/* ---------- Team preview calcs: Megas, 6×6 grid, speed order, quick calc ---------- */
 let PVX = store.get('pvx', null); // per-slot tweaks: { sp: species they apply to, item, spread }
 if (!Array.isArray(PVX) || PVX.length !== 6) PVX = [null, null, null, null, null, null];
-const PQ = { opp: 0, mine: 'heatran', weather: 'auto', terrain: 'none', veil: false, ...store.get('pq', {}) };
+// myMega: your Mega (Heatran) is Mega Evolved in these calcs. twUs / twThem / tr: Tailwind and Trick Room for speed.
+const PQ = { opp: 0, mine: 'heatran', weather: 'auto', terrain: 'none', veil: false, myMega: true, twUs: false, twThem: false, tr: false, ...store.get('pq', {}) };
 const savePQ = () => store.set('pq', PQ);
 let pvAuto = { w: 'none', who: '' }, qtOpen = false;
 const WXL = { none: 'None', sun: 'Sun', rain: 'Rain', sand: 'Sand', snow: 'Snow' };
@@ -670,12 +781,13 @@ function spreadOf(m, k) {
   return null;
 }
 const spreadLabel = (m, k) => { const s = spreadOf(m, k) || m; return `${{ est: m.guess ? 'Guess' : 'Meta estimate', fast: 'Fast', power: 'Strong', bulky: 'Bulky' }[k]}: ${s.nature} ${spText(s.sp)}`; };
-// The opponent in slot i: its meta set (or a guessed set) with any item/spread tweak saved for that slot.
+// The opponent in slot i: its set in the form the Mega toggle picks, with any item/spread tweak saved for that slot.
+// A spread tweak follows the Pokémon in and out of its Mega; an item tweak stays with the form it was set on.
 function pvMon(i) {
-  const m = oppSet(PV[i]); if (!m) return null;
+  const sp = pvForm(i), m = sp ? formSet(sp) : null; if (!m) return null;
   const x = PVX[i];
-  if (x && x.sp === m.species) {
-    if (x.item && x.item !== m.item) { m.item = x.item; m.tweaked = true; }
+  if (x && x.sp && megaBase(x.sp) === megaBase(m.species)) {
+    if (x.item && x.sp === m.species && x.item !== m.item) { m.item = x.item; m.tweaked = true; }
     const s = x.spread && spreadOf(m, x.spread); if (s) { m.nature = s.nature; m.sp = s.sp; m.tweaked = true; }
   }
   return m;
@@ -684,21 +796,56 @@ const pvPreset = m => m.key && !m.tweaked ? 'm:' + m.key : '';
 const pqWeather = () => PQ.weather === 'auto' ? pvAuto.w : PQ.weather;
 const pqField = dir => ({ weather: pqWeather(), terrain: PQ.terrain, spread: true, screen: dir === 'they' && PQ.veil ? 'veil' : 'none' });
 const pvScroll = () => $('#pvQ')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+// Your side follows the "Your Mega" switch (Team preview and the Damage calc's "Your team" row).
+const myMon = s => teamMon(s, PQ.myMega);
+const myPreset = i => 't' + i + (team[i].mega && PQ.myMega ? 'm' : '');
+// Speed in Team preview: the weather and terrain above (Swift Swim, Chlorophyll, Unburden after a terrain Seed) and each side's Tailwind.
+const SEED_TERRAIN = { 'Grassy Seed': 'grassy', 'Psychic Seed': 'psychic', 'Electric Seed': 'electric', 'Misty Seed': 'misty' };
+const pvBurden = m => m.ability === 'Unburden' && SEED_TERRAIN[m.item] === PQ.terrain;
+const pvSpe = (m, side) => Calc.speedOf(m, { weather: pqWeather(), tailwind: side === 'us' ? PQ.twUs : PQ.twThem, unburden: pvBurden(m) });
+const moveFirst = (a, b) => a === b ? 0 : (PQ.tr ? a < b : a > b) ? 1 : -1; // 1: speed a moves before speed b
+function speNotes(m, side) {
+  const w = pqWeather(), ab = m.ability, n = [];
+  if (isMega(m.species)) n.push('Mega');
+  if (m.item === 'Choice Scarf') n.push('Scarf');
+  if ((ab === 'Swift Swim' && w === 'rain') || (ab === 'Chlorophyll' && w === 'sun') || (ab === 'Sand Rush' && w === 'sand') || (ab === 'Slush Rush' && w === 'snow')) n.push(ab);
+  if (pvBurden(m)) n.push('Unburden');
+  if (side === 'us' ? PQ.twUs : PQ.twThem) n.push('Tailwind');
+  if (m.guess) n.push('guessed set, rough speed');
+  return n;
+}
+// Both teams in one move order. Equal speeds share a row, so a tie between the teams sits side by side.
+function speedOrderHTML(opps, ours) {
+  const us = ours.map(y => ({ side: 'us', m: y.m, v: pvSpe(y.m, 'us') })), them = opps.map(o => ({ side: 'them', m: o.m, v: pvSpe(o.m, 'them') }));
+  const vs = [...new Set([...us, ...them].map(e => e.v))].sort((a, b) => PQ.tr ? a - b : b - a);
+  const vsText = e => {
+    const other = e.side === 'us' ? them : us, n = other.filter(o => moveFirst(e.v, o.v) > 0).length, t = other.filter(o => o.v === e.v).length, who = e.side === 'us' ? 'theirs' : 'yours';
+    if (!other.length) return '';
+    if (n === other.length) return `${PQ.tr ? 'moves before' : 'outspeeds'} all of ${who}`;
+    if (!n && !t) return `${PQ.tr ? 'moves after' : 'slower than'} all of ${who}`;
+    return `${PQ.tr ? 'moves before' : 'outspeeds'} ${n} of ${who}${t ? `, ties ${t}` : ''}`;
+  };
+  const ent = e => { const nm = disp(e.m.species), notes = speNotes(e.m, e.side), line = [vsText(e), ...notes].filter(Boolean).join(' · ');
+    return `<div class="so-m ${e.side}">${spr(e.m.species, 34, { align: 'center' })}<span><b>${esc(nm)}</b><span class="vh"> (${e.side === 'us' ? 'yours' : 'theirs'}), Speed ${e.v}${e.m.guess ? ', estimated' : ''}.</span><small>${esc(line)}</small></span></div>`; };
+  const rows = vs.map(v => { const u = us.filter(e => e.v === v), t = them.filter(e => e.v === v), tie = u.length && t.length;
+    return `<div class="so-r${tie ? ' tie' : ''}"><div class="so-l us">${u.map(ent).join('')}</div><div class="so-v num" aria-hidden="true">${v}${tie ? '<small>tie</small>' : ''}</div><div class="so-l them">${t.map(ent).join('')}</div></div>`; }).join('');
+  return `<div class="so"><div class="so-r so-hd" aria-hidden="true"><span>Yours</span><span>Speed</span><span>Theirs</span></div>${rows}</div>`;
+}
 function pvOpen(dir, slot, id, move) {
   const opp = pvMon(slot), ti = team.findIndex(s => s.id === id); if (!opp || ti < 0) return;
-  const mine = teamMon(team[ti], true), mp = 't' + ti + (team[ti].mega ? 'm' : '');
+  const mine = myMon(team[ti]), mp = myPreset(ti);
   CS.field = { ...CS.field, weather: pqWeather(), terrain: PQ.terrain, spread: true, crit: false, helpingHand: false, fainted: 0, bp: '', screenA: dir === 'we' && PQ.veil ? 'veil' : 'none', screenD: dir === 'they' && PQ.veil ? 'veil' : 'none' };
   if (dir === 'they') openCalc(opp, mine, pvPreset(opp), mp, move); else openCalc(mine, opp, mp, pvPreset(opp), move);
 }
 function renderPvCalc() {
   const box = $('#pvCalc'); if (!box) return;
-  const slots = PV.map((n, i) => n && oppSet(n) ? i : -1).filter(i => i >= 0);
+  const slots = PV.map((n, i) => n && DEX[n] ? i : -1).filter(i => i >= 0);
   if (!slots.length) { box.innerHTML = ''; return; }
   if (!slots.includes(PQ.opp)) PQ.opp = slots[0];
   if (!teamById(PQ.mine)) PQ.mine = team[0].id;
   const ae = document.activeElement, fk = ae && box.contains(ae) ? [...ae.attributes].filter(a => a.name.startsWith('data-')).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : '';
-  const opps = slots.map(i => ({ i, m: pvMon(i) })), ours = team.map(s => ({ id: s.id, m: teamMon(s, true) }));
-  const Ft = pqField('they'), Fw = pqField('we'), w = Ft.weather, spd = m => Calc.speedOf(m, { weather: w });
+  const opps = slots.map(i => ({ i, m: pvMon(i) })), ours = team.map(s => ({ id: s.id, m: myMon(s) }));
+  const Ft = pqField('they'), Fw = pqField('we'), w = Ft.weather;
   const name = m => esc(disp(m.species));
   const mark = c => c.immune ? '' : /Focus Sash/.test(c.ko) ? 'Sash' : /guaranteed OHKO/.test(c.ko) ? 'KO' : /OHKO/.test(c.ko) ? '✱' : '';
   const half = (dir, o, y) => {
@@ -707,17 +854,25 @@ function renderPvCalc() {
     const k = mark(c), lbl = `${dir === 'they' ? `Their ${disp(o.m.species)} ${c.move} into your ${disp(y.m.species)}` : `Your ${disp(y.m.species)} ${c.move} into their ${disp(o.m.species)}`}: ${pct(c)}, ${c.ko}`;
     return `<button class="pg-h ${dir}" data-gd="${dir}" data-o="${o.i}" data-m="${y.id}" data-mv="${esc(c.move)}" title="${esc(lbl)}" aria-label="${esc(lbl)}" style="${heat(c.immune ? 0 : c.maxPct, dir)}"><b${c.immune ? ' class="imm"' : ''}>${c.immune ? 'immune' : Math.round(c.maxPct) + '%'}</b><small><span class="pgm">${esc(c.move)}</span>${k ? `<em>${k}</em>` : ''}</small></button>`;
   };
-  const oppBtn = (o, cls, go) => `<button class="${cls}" data-qo="${o.i}"${go ? ' data-go="1"' : ''} aria-pressed="${o.i === PQ.opp}" aria-label="Quick calc their ${name(o.m)}" title="Their ${name(o.m)}${o.m.guess ? ' (guessed set)' : ''}">${spr(o.m.species, 36, { align: 'center' })}${go ? `<span class="num">${spd(o.m)}${o.m.guess ? '?' : ''}</span>` : ''}</button>`;
-  const ourBtn = (y, cls, go) => `<button class="${cls}" data-qm="${y.id}"${go ? ' data-go="1"' : ''} aria-pressed="${y.id === PQ.mine}" aria-label="Quick calc your ${name(y.m)}" title="Your ${name(y.m)}">${spr(y.m.species, 36, { align: 'center' })}${go ? `<span class="num">${spd(y.m)}</span>` : ''}</button>`;
+  const oppBtn = (o, cls, go) => `<button class="${cls}" data-qo="${o.i}"${go ? ' data-go="1"' : ''} aria-pressed="${o.i === PQ.opp}" aria-label="Quick calc their ${name(o.m)}" title="Their ${name(o.m)}${o.m.guess ? ' (guessed set)' : ''}">${spr(o.m.species, 36, { align: 'center' })}${go ? `<span class="num">${pvSpe(o.m, 'them')}${o.m.guess ? '?' : ''}</span>` : ''}</button>`;
+  const ourBtn = (y, cls, go) => `<button class="${cls}" data-qm="${y.id}"${go ? ' data-go="1"' : ''} aria-pressed="${y.id === PQ.mine}" aria-label="Quick calc your ${name(y.m)}" title="Your ${name(y.m)}">${spr(y.m.species, 36, { align: 'center' })}${go ? `<span class="num">${pvSpe(y.m, 'us')}</span>` : ''}</button>`;
   const grid = `<div class="pg"><span class="pg-corner" aria-hidden="true">Speed</span>${ours.map(y => ourBtn(y, 'pg-ch', true)).join('')}
     ${opps.map(o => oppBtn(o, 'pg-rh', true) + ours.map(y => `<div class="pg-cell">${half('they', o, y)}${half('we', o, y)}</div>`).join('')).join('')}</div>`;
   // quick calc
   const o = opps.find(z => z.i === PQ.opp), y = ours.find(z => z.id === PQ.mine), opp = o.m, mine = y.m;
-  const so = spd(opp), sm = spd(mine), base = oppSet(PV[o.i]), x = PVX[o.i] && PVX[o.i].sp === opp.species ? PVX[o.i] : {};
+  const so = pvSpe(opp, 'them'), sm = pvSpe(mine, 'us'), mf = moveFirst(sm, so), base = formSet(pvForm(o.i)), x = PVX[o.i] && megaBase(PVX[o.i].sp || '') === megaBase(opp.species) ? PVX[o.i] : {};
+  const myS = team.find(t => t.mega), yS = teamById(y.id), myTgl = at => myS ? `<button class="tgl${at === 'qc' ? ' sm' : ''}" data-mym data-at="${at}" aria-pressed="${PQ.myMega}" title="${esc(PQ.myMega ? `Your ${disp(myS.species)} is Mega Evolved. Click for its base form.` : `Your ${disp(myS.species)} is in its base form. Click to Mega Evolve it.`)}">${at === 'qc' ? 'Mega' : `${spr(myS.mega, 30, { align: 'center' })}${esc(disp(myS.mega))}`}</button>` : '';
+  const theirMegas = slots.flatMap(i => megaForms(PV[i]).map(f => ({ i, f })));
+  const tg = (k, l, t) => `<button class="tgl" data-qt="${k}" aria-pressed="${!!PQ[k]}" title="${esc(t)}">${l}</button>`;
+  const conds = [PQ.tr && 'Trick Room up', PQ.twUs && 'your Tailwind up', PQ.twThem && 'their Tailwind up', w !== 'none' && `${WXL[w]} up`].filter(Boolean);
   const bw = Calc.best(mine, opp, Fw);
   const sel = (k, list) => `<select data-qf="${k}" aria-label="${k}">${list.map(([v, l]) => `<option value="${v}"${PQ[k] === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   box.innerHTML = `<h3>Calc their team</h3>
    <p class="desc">Best move each way at the top damage roll, using their meta sets (a guessed set for anything off-meta). Spread moves hit two. Click a number to open that exact calc, or a sprite for the quick calc.</p>
+   <div class="megabar">
+    ${myS ? `<div class="qp"><span class="qpl">Your Mega</span><div class="qprow">${myTgl('bar')}</div></div>` : ''}
+    ${theirMegas.length ? `<div class="qp"><span class="qpl">Their Mega (one per team)</span><div class="qprow">${theirMegas.map(({ i, f }) => `<button class="sprb" data-mg="${i}" data-mf="${esc(f)}" data-at="bar" aria-pressed="${pvForm(i) === f}" aria-label="${esc(disp(f))}" title="${esc(disp(f))}">${spr(f, 36, { align: 'center' })}</button>`).join('')}<button class="sprb txt" data-mg="-1" data-mf="" data-at="bar" aria-pressed="${!pvMegaValid()}" title="No Mega on their side">None</button></div></div>` : ''}
+   </div>
    <div class="fieldbar" style="margin-top:12px">
     <label class="f">Weather${sel('weather', [['auto', pvAuto.w === 'none' ? 'Auto: none' : 'Auto: ' + WXL[pvAuto.w]], ['none', 'None'], ['sun', 'Sun'], ['rain', 'Rain'], ['sand', 'Sand'], ['snow', 'Snow']])}</label>
     <label class="f">Terrain${sel('terrain', [['none', 'None'], ['grassy', 'Grassy'], ['psychic', 'Psychic'], ['electric', 'Electric'], ['misty', 'Misty']])}</label>
@@ -726,33 +881,40 @@ function renderPvCalc() {
    </div>
    <div class="legend"><span><i style="${heat(60, 'they')};box-shadow:inset 3px 0 0 var(--fire)"></i>Their hit on you</span><span><i style="${heat(60, 'we')};box-shadow:inset 3px 0 0 var(--violet)"></i>Your hit on them</span><span>KO = guaranteed OHKO · ✱ = possible OHKO · Sash = Focus Sash holds</span></div>
    <div class="panel pgwrap">${grid}</div>
+   <section class="tight" id="pvSpd"><div class="row"><h3>Speed order</h3><span class="sp"></span>
+     ${tg('twUs', 'Your Tailwind', 'Doubles your side\'s Speed')}${tg('twThem', 'Their Tailwind', 'Doubles their side\'s Speed')}${tg('tr', 'Trick Room', 'Slowest moves first')}</div>
+    <p class="desc">${PQ.tr ? '<b>Trick Room: slowest moves first.</b>' : 'Fastest first.'} Both teams in move order, with the Megas, weather and terrain above. Priority moves (Fake Out, Water Shuriken, Grassy Glide, Sucker Punch, Prankster Tailwind) skip the order. Their spreads are estimates; change one in the quick calc.</p>
+    <div class="panel sopanel">${speedOrderHTML(opps, ours)}</div></section>
    <div class="panel qc" id="pvQ">
     <div class="row"><h3>Quick calc</h3><span class="sp"></span><button class="pri" id="qcFull">Open in full calc</button></div>
     <div class="qpick"><div class="qp"><span class="qpl">Their Pokémon</span><div class="qprow">${opps.map(z => oppBtn(z, 'sprb')).join('')}</div></div>
      <div class="qp"><span class="qpl">Your Pokémon</span><div class="qprow">${ours.map(z => ourBtn(z, 'sprb')).join('')}</div></div></div>
-    <div class="qvs"><div class="qside">${spr(opp.species, 64)}<div><strong>${name(opp)}</strong><br><span class="desc">${esc(opp.ability)}</span>${opp.guess ? ' <span class="tag">guessed set</span>' : ''}${opp.tweaked ? ' <span class="tag hot">edited</span>' : ''}</div></div>
+    <div class="qvs"><div class="qside">${spr(opp.species, 64)}<div><strong>${name(opp)}</strong><br><span class="desc">${esc(opp.ability)}</span>${opp.guess ? ' <span class="tag">guessed set</span>' : ''}${opp.from ? ` <span class="tag" title="No meta set for this form: the ${esc(disp(opp.from))} set in this form">${esc(disp(opp.from))} set</span>` : ''}${opp.tweaked ? ' <span class="tag hot">edited</span>' : ''}${megaForms(PV[o.i]).length ? `<div class="mtog l">${megaBtns(o.i, 'sm', 'qc')}</div>` : ''}</div></div>
      <span class="vs">vs</span>
-     <div class="qside you">${spr(mine.species, 64)}<div><strong>${name(mine)}</strong><br><span class="desc">${esc(mine.ability)}</span></div></div></div>
+     <div class="qside you">${spr(mine.species, 64)}<div><strong>${name(mine)}</strong><br><span class="desc">${esc(mine.ability)}</span>${yS && yS.mega ? `<div class="mtog r">${myTgl('qc')}</div>` : ''}</div></div></div>
     <details class="qset"${qtOpen ? ' open' : ''}><summary>Their set: <b>${esc(opp.item === 'Mega Stone' ? 'Mega Stone' : opp.item || '(none)')}</b> · ${esc(opp.nature)} ${esc(spText(opp.sp))}</summary>
      <div class="qtw"><label class="f">Item<input data-qi value="${esc(opp.item || '(none)')}"></label>
       <label class="f">Spread<select data-qsp>${['est', 'fast', 'power', 'bulky'].map(k => `<option value="${k}"${(x.spread || 'est') === k ? ' selected' : ''}>${esc(spreadLabel(base, k))}</option>`).join('')}</select></label>
       ${opp.tweaked ? `<button data-qreset>Back to the ${base.guess ? 'guessed set' : 'meta set'}</button>` : ''}</div>
      <p class="desc">Saved for this slot. It changes the grid and the quick calc; the advisor above keeps the ${base.guess ? 'guessed set' : 'meta set'}.</p></details>
-    <div class="spdline q"><span><b class="num">${so}</b> their ${name(opp)}${opp.guess ? ' (guess)' : ''}</span><span>vs <b class="num">${sm}</b> your ${name(mine)}</span><span class="tag ${sm > so ? 'ok' : sm < so ? 'hot' : ''}">${sm > so ? 'You move first' : sm < so ? 'They move first' : 'Speed tie'}</span></div>
-    <p class="desc">Same priority, no Tailwind or Trick Room${w !== 'none' ? `, ${esc(WXL[w])} up` : ''}.</p>
+    <div class="spdline q"><span><b class="num">${so}</b> their ${name(opp)}${opp.guess ? ' (rough: guessed set)' : ''}</span><span>vs <b class="num">${sm}</b> your ${name(mine)}</span><span class="tag ${mf > 0 ? 'ok' : mf < 0 ? 'hot' : ''}">${mf > 0 ? 'You move first' : mf < 0 ? 'They move first' : 'Speed tie'}</span></div>
+    <p class="desc">Same priority, ${conds.length ? esc(conds.join(', ')) : 'no Tailwind or Trick Room'}. Change these in the speed order above.</p>
     <div class="grid2 qcols">
      <div><div class="qh">${spr(opp.species, 30, { align: 'center' })}Their ${name(opp)} hits you</div><div class="mvlist">${(opp.moves || []).length ? moveButtons(opp, mine, 'they', Ft) : '<p class="desc">No moves to calc. Open the full calc to type some in.</p>'}</div></div>
      <div><div class="qh">${spr(mine.species, 30, { align: 'center' })}Your ${name(mine)} hits them</div><div class="mvlist">${moveButtons(mine, opp, 'we', Fw)}</div></div>
     </div>
    </div>`;
   $$('[data-qf]', box).forEach(el => el.onchange = () => { PQ[el.dataset.qf] = el.type === 'checkbox' ? el.checked : el.value; savePQ(); renderPvCalc(); });
+  $$('[data-qt]', box).forEach(b => b.onclick = () => { PQ[b.dataset.qt] = !PQ[b.dataset.qt]; savePQ(); renderPvCalc(); });
+  $$('[data-mym]', box).forEach(b => b.onclick = () => { PQ.myMega = !PQ.myMega; savePQ(); renderPvCalc(); });
+  $$('[data-mg]', box).forEach(b => b.onclick = () => pvMegaClick(b));
   $$('[data-qo]', box).forEach(b => b.onclick = () => { PQ.opp = +b.dataset.qo; savePQ(); renderPvCalc(); if (b.dataset.go) pvScroll(); });
   $$('[data-qm]', box).forEach(b => b.onclick = () => { PQ.mine = b.dataset.qm; savePQ(); renderPvCalc(); if (b.dataset.go) pvScroll(); });
   $$('.pg-h[data-gd]', box).forEach(b => b.onclick = () => pvOpen(b.dataset.gd, +b.dataset.o, b.dataset.m, b.dataset.mv));
   $$('#pvQ .mvb[data-dir]', box).forEach(b => b.onclick = () => pvOpen(b.dataset.dir, o.i, y.id, (b.dataset.dir === 'they' ? opp : mine).moves[+b.dataset.j]));
   $('#qcFull').onclick = () => pvOpen('we', o.i, y.id, bw ? bw.move : undefined);
   const det = $('details.qset', box); det.ontoggle = () => { qtOpen = det.open; };
-  const setX = patch => { if (patch.item && patch.item === (opp.item || '(none)')) return; PVX[o.i] = { ...x, sp: opp.species, ...patch }; store.set('pvx', PVX); renderPvCalc(); };
+  const setX = patch => { if (patch.item && patch.item === (opp.item || '(none)')) return; const keep = x.sp === opp.species ? x : { spread: x.spread }; PVX[o.i] = { ...keep, sp: opp.species, ...patch }; store.set('pvx', PVX); renderPvCalc(); };
   acItem($('[data-qi]', box), () => opp.species, v => setX({ item: v }));
   $('[data-qsp]', box).onchange = e => setX({ spread: e.target.value });
   const rs = $('[data-qreset]', box); if (rs) rs.onclick = () => { PVX[o.i] = null; store.set('pvx', PVX); renderPvCalc(); };
@@ -819,7 +981,7 @@ function renderGames() {
     <p class="desc" style="margin:10px 0 4px">He brought</p><div class="sprow mine">${g.picks.map(id => spr(teamMon(teamById(id), true).species, 52)).join('')}</div>
     ${g.flag ? `<p class="desc">${esc(g.flag)}</p>` : ''}
     <button data-g="${g.n}" style="margin-top:10px">Run through the advisor</button></div>`).join('')}</div>`;
-  $$('[data-g]', view).forEach(b => b.onclick = () => { PV = [...GAMES.find(g => g.n === +b.dataset.g).opp, '', '', '', '', '', ''].slice(0, 6); store.set('pv', PV); location.hash = '#preview'; });
+  $$('[data-g]', view).forEach(b => b.onclick = () => { const g = GAMES.find(x => x.n === +b.dataset.g); pvLoad(g.opp, g.label); location.hash = '#preview'; });
 }
 
 strip();
