@@ -23,20 +23,35 @@ Static site, no build step: open `index.html` or serve the folder (`python -m ht
 - Damage: Gen 9 doubles formula with Smogon-style 4096 rounding. Checked against Cybertron's slide: Water Shuriken into Mega Heatran = 18.2–60.6% (slide: 18–60%).
 - Mega Heatran: Fire/Steel, 91/120/106/175/141/67, Water Compaction (+2 Def per Water hit).
 
+## Smart search
+
+Every Pokémon, move and item box is a fuzzy autocomplete:
+
+- Nicknames and shorthand: `zard y`, `m heatran`, `a tales`, `chomp`, `drago`, `basc f`; initials for moves and items (`hhp`, `sb`, `lo`, `av`).
+- Ranked by Reg M-D usage, so the form people actually run comes first (Mega Froslass before Froslass).
+- Context-aware: move and item boxes list what that Pokémon commonly uses first, with usage %.
+- Picking a Pokémon in the calc loads its common set; team preview jumps to the next empty slot.
+- Paste a comma list or a full Showdown/Pokepaste export into any team-preview slot.
+- Keyboard: ↑ ↓ to move, Enter or Tab to pick, Esc to cancel.
+
 ## Data sources
 
 - Base stats and abilities: Serebii's Pokémon Champions dex (Dec 2026).
 - Usage: Pikalytics, Champions VGC 2026 Reg M-D, read 4 Dec 2026.
 - Game plan: CybertronVGC's video slides.
 - Opposing spreads are estimates (usage sites don't publish them); edit them in the calc.
+- Sprites: [Pokémon Showdown](https://play.pokemonshowdown.com/sprites/)'s gen5 pixel set, including Smogon community art for newer Pokémon and Champions Megas. A few brand-new Megas fall back to their base sprite (marked "M"). Pokémon and sprite art © Nintendo, Creatures Inc., GAME FREAK. This is a non-commercial fan tool.
 
 ## Files
 
 ```
-index.html     layout + styles
-js/data.js     roster (314 forms), moves, type chart, items
-js/meta.js     team, meta sets, usage, game log, game plan
-js/calc.js     damage + speed engine
-js/app.js      views
-tests/         node smoke test (node tests/smoke.js)
+index.html          layout + styles
+assets/sprites.webp 321 trimmed pixel sprites in one lossless sheet (≈515 KB)
+js/sprites.js       sprite sheet coordinates
+js/data.js          roster (314 forms), moves, type chart, items
+js/meta.js          team, meta sets, usage, game log, game plan
+js/calc.js          damage + speed engine
+js/ac.js            names, sprite renderer, fuzzy search, autocomplete widget
+js/app.js           views
+tests/              node smoke test (node tests/smoke.js)
 ```

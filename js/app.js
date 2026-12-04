@@ -2,38 +2,33 @@
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone = o => JSON.parse(JSON.stringify(o));
 const store = {
   get(k, d) { try { const v = localStorage.getItem('mhl:' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('mhl:' + k, JSON.stringify(v)); } catch {} }
 };
 const view = $('#view');
-const toast = msg => { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 1800); };
+const toast = msg => { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 1900); };
 async function copyText(txt) { try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { toast('Copy was blocked — select the text instead'); } }
 
-/* ---------- names and chips ---------- */
-function disp(n) {
-  if (!n) return '';
-  if (['Kommo-o','Porygon-Z'].includes(n)) return n;
-  let m;
-  if ((m = n.match(/^(.+)-Mega-([XYZ])$/))) return `Mega ${m[1]} ${m[2]}`;
-  if ((m = n.match(/^(.+)-Mega$/))) return `Mega ${m[1]}`;
-  if ((m = n.match(/^(.+)-(Alola|Hisui|Galar)$/))) return ({Alola:'Alolan ', Hisui:'Hisuian ', Galar:'Galarian '})[m[2]] + m[1];
-  if ((m = n.match(/^(.+?)-(.+)$/))) return `${m[1]} (${m[2].replace(/-/g, ' ')})`;
-  return n;
-}
+/* ---------- small renderers ---------- */
 const tyChip = t => `<span class="ty" style="--c:${TYPE_COLORS[t] || '#888'}">${t}</span>`;
 const types = sp => (DEX[sp]?.types || []).map(tyChip).join(' ');
-const dot = sp => `<span class="dot" style="--c:${TYPE_COLORS[DEX[sp]?.types[0]] || '#999'}"></span>`;
-const pill = (sp, cls = '') => `<span class="pill ${cls}">${dot(sp)}${esc(disp(sp))}</span>`;
+const pill = (sp, cls = '') => `<span class="pill ${cls}">${spr(sp, 30, { align: 'center' })}<span>${esc(disp(sp))}</span></span>`;
 const pct = r => r ? (r.immune ? 'immune' : r.blocked ? 'blocked' : `${r.minPct}–${r.maxPct}%`) : '—';
-const baseName = n => n.replace(/-Mega(-[XYZ])?$/, '');
+const opts = (list, cur) => list.map(v => `<option${v === cur ? ' selected' : ''}>${esc(v)}</option>`).join('');
+const natLabel = n => { const x = NATURES[n]; return x.length ? `${n} (+${STAT_LABEL[x[0]]} −${STAT_LABEL[x[1]]})` : `${n} (neutral)`; };
+const NAT_ORDER = ['Adamant','Jolly','Modest','Timid','Brave','Quiet','Bold','Impish','Calm','Careful','Sassy','Relaxed','Hasty','Naive','Lonely','Mild','Rash','Gentle','Lax','Naughty','Hardy','Docile','Serious','Bashful','Quirky'];
+const natOpts = cur => NAT_ORDER.map(n => `<option value="${n}"${n === cur ? ' selected' : ''}>${natLabel(n)}</option>`).join('');
+const abilityList = (sp, cur) => [...new Set([...(ABIL[sp] || []), cur, ...CALC_ABILITIES].filter(Boolean))];
+const koTag = (ko, good) => `<span class="tag ${/OHKO/.test(ko) && !/Sash/.test(ko) ? (good ? 'ok' : 'hot') : ''}">${esc(ko)}</span>`;
+const dbar = r => r && !r.immune && !r.blocked ? `<span class="dbar"><b style="width:${Math.min(100, r.minPct)}%"></b><i style="left:${Math.min(100, r.minPct)}%;width:${Math.max(0, Math.min(100, r.maxPct) - Math.min(100, r.minPct))}%"></i></span>` : '<span class="dbar"></span>';
 
 /* ---------- team state ---------- */
 let team = store.get('team', null);
 if (!Array.isArray(team) || team.length !== 6 || !team.every(s => DEX[s.species])) team = clone(TEAM_DEFAULT);
-const saveTeam = () => { store.set('team', team); MX.cache.clear(); };
+const MX = { cache: new Map(), s: store.get('mx', { grassy: false, snow: false, veil: false, mega: true, mode: 'they', sort: 'usage' }) };
+const saveTeam = () => { store.set('team', team); MX.cache.clear(); strip(); };
 const teamMon = (s, megaOn = true) => {
   const mega = megaOn && s.mega;
   return { ...clone(s), species: mega ? s.mega : s.species, ability: mega ? (s.megaAbility || s.ability) : s.ability, boosts: clone(s.boosts || {}), hpPct: 100, status: '' };
@@ -43,21 +38,42 @@ const threatMon = k => ({ ...clone(THREATS[k]), boosts: clone(THREATS[k].boosts 
 const usageOf = k => { const u = THREATS[k]?.u; const row = USAGE.find(x => x[0] === u); return row ? row[1] : 0; };
 const KEYS = Object.keys(THREATS).sort((a, b) => usageOf(b) - usageOf(a));
 const NEUTRAL = { weather: 'none', terrain: 'none', spread: true };
+const exactThreat = sp => { const k = SPECIES_TO_THREAT[sp]; return k && THREATS[k].species === sp ? k : (KEYS.find(k2 => THREATS[k2].species === sp) || null); };
+function strip() { const el = $('#strip'); if (el) el.innerHTML = team.map(s => spr(teamMon(s, true).species, 46, { align: 'center' })).join(''); }
+
+/* ---------- autocomplete hookups ---------- */
+function acSpecies(el, onPick, o = {}) {
+  return AC.attach(el, {
+    max: 12,
+    source: q => Search.speciesSearch(q, { exclude: o.exclude ? o.exclude() : undefined }).map(s => ({ ...AC_ROWS.species(s, q), value: disp(s.name) })),
+    onPick: it => onPick(it.name),
+    onBlur: (e, c) => { const v = e.value.trim(), b = v && Search.bestSpecies(v); if (b) { e.value = disp(b); c.last = e.value; onPick(b); } else if (!v && o.allowEmpty) { c.last = ''; onPick(''); } else e.value = c.last; },
+    onPaste: o.onPaste
+  });
+}
+function acMove(el, spFn, onPick) {
+  return AC.attach(el, {
+    source: q => Search.moveSearch(q, spFn()).map(m => AC_ROWS.move(m, q)),
+    onPick: it => onPick(it.name),
+    onBlur: (e, c) => { const v = e.value.trim(); if (!v) { c.last = ''; onPick(''); return; } const r = Search.moveSearch(v, spFn())[0]; if (r && r.score >= 500) { e.value = r.name; c.last = r.name; onPick(r.name); } else e.value = c.last; }
+  });
+}
+function acItem(el, spFn, onPick) {
+  return AC.attach(el, {
+    source: q => Search.itemSearch(q, spFn()).map(it => AC_ROWS.item(it, q)),
+    onPick: it => onPick(it.name),
+    onBlur: (e, c) => { const v = e.value.trim(); if (!v) { e.value = '(none)'; c.last = '(none)'; onPick('(none)'); return; } const r = Search.itemSearch(v, spFn())[0]; if (r && r.score >= 500) { e.value = r.name; c.last = r.name; onPick(r.name); } else e.value = c.last; }
+  });
+}
 
 /* ---------- router ---------- */
 const VIEWS = { team: renderTeam, speed: renderSpeed, calc: renderCalc, matchups: renderMatchups, preview: renderPreview, plan: renderPlan, meta: renderMeta, games: renderGames };
 function route() {
   let h = location.hash.slice(1); if (!VIEWS[h]) h = 'team';
-  $$('nav.tabs a').forEach(a => { if (a.getAttribute('href') !== '#' + h) a.removeAttribute('aria-current'); else a.setAttribute('aria-current', 'page'); });
-  VIEWS[h]();
-  store.set('tab', h);
+  $$('nav.tabs a').forEach(a => { if (a.getAttribute('href') === '#' + h) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  AC.close(); VIEWS[h](); store.set('tab', h);
 }
 window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
-
-/* ---------- datalists ---------- */
-document.body.insertAdjacentHTML('beforeend',
-  `<datalist id="dexlist">${Object.keys(DEX).sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>` +
-  `<datalist id="movelist">${Object.keys(MOVES).sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>`);
 
 /* =========================================================
    TEAM
@@ -69,34 +85,55 @@ function statRows(s, mon) {
 }
 function card(s, i) {
   const mon = teamMon(s, megaShow);
-  if (editing) return editCard(s, i);
+  if (editing) return editCard(s, i, mon);
   const body = teamMode === 'moves'
-    ? `<div class="kv"><div class="meta">${esc(mon.ability)}<br>${esc(s.item === 'Mega Stone' ? 'Heatranite' : s.item)}</div><div>${s.moves.map(m => `<div class="mv"><span class="dot" style="--c:${TYPE_COLORS[MOVES[m]?.type] || '#999'}"></span>${esc(m)}</div>`).join('')}</div></div>`
+    ? `<div class="kv"><div class="meta">${esc(mon.ability)}<br>${esc(s.item === 'Mega Stone' ? s.species + 'ite' : s.item)}</div><div>${s.moves.map(m => `<div class="mv"><span class="dot" style="--c:${TYPE_COLORS[MOVES[m]?.type] || '#999'}"></span>${esc(m)}</div>`).join('')}</div></div>`
     : `<div class="st">${statRows(s, mon)}</div>`;
-  return `<article class="card"><div class="hd"><span class="nm">${esc(disp(mon.species))}</span>${types(mon.species)}</div>${body}<span class="slot" aria-hidden="true">${i + 1}</span></article>`;
+  return `<article class="card"><div class="cimg">${spr(mon.species, 104)}</div><div class="cbody"><div class="hd"><span class="nm">${esc(disp(mon.species))}</span>${types(mon.species)}</div>${body}</div><span class="slot" aria-hidden="true">${i + 1}</span></article>`;
 }
-function opts(list, cur) { return list.map(v => `<option${v === cur ? ' selected' : ''}>${esc(v)}</option>`).join(''); }
-function abilityList(sp, cur) { const l = [...new Set([...(ABIL[sp] || []), cur, ...CALC_ABILITIES].filter(Boolean))]; return l; }
-function editCard(s, i) {
+function editCard(s, i, mon) {
   const tot = s.sp.reduce((a, b) => a + b, 0);
-  return `<article class="card edit" data-i="${i}">
+  return `<article class="card edit" data-i="${i}"><div class="cimg">${spr(mon.species, 80)}</div><div class="cbody">
    <div class="hd"><span class="nm">${esc(disp(s.species))}</span>${types(s.species)}</div>
-   <div class="row" style="gap:6px">
-     <select data-e="nature" aria-label="Nature">${opts(Object.keys(NATURES), s.nature)}</select>
-     <select data-e="item" aria-label="Item">${opts(ITEMS, s.item)}</select>
-     <select data-e="ability" aria-label="Ability">${opts(abilityList(s.species, s.ability), s.ability)}</select>
+   <div class="egrid">
+     <label class="f">Nature<select data-e="nature">${natOpts(s.nature)}</select></label>
+     <label class="f">Ability<select data-e="ability">${opts(abilityList(s.species, s.ability), s.ability)}</select></label>
+     <label class="f wide">Item<input data-ac="item" value="${esc(s.item)}"></label>
    </div>
-   <div class="edit-grid">${STATS.map((k, j) => `<label class="f" style="color:#d9d1ff">${STAT_LABEL[k]}<input type="number" min="0" max="32" data-e="sp${j}" value="${s.sp[j]}"></label>`).join('')}</div>
+   <div class="edit-grid">${STATS.map((k, j) => `<label class="f">${STAT_LABEL[k]}<input type="number" min="0" max="32" data-e="sp${j}" value="${s.sp[j]}"></label>`).join('')}</div>
    <div class="meta" style="margin:4px 0">${tot}/66 stat points${tot > 66 ? ' — over the limit' : ''}</div>
-   <div class="grid2" style="gap:6px">${s.moves.map((m, j) => `<input list="movelist" data-e="m${j}" value="${esc(m)}" aria-label="Move ${j + 1}">`).join('')}</div>
-  </article>`;
+   <div class="egrid">${s.moves.map((m, j) => `<input data-ac="move" data-j="${j}" value="${esc(m)}" aria-label="Move ${j + 1}">`).join('')}</div>
+  </div></article>`;
+}
+function defMult(mon, t) {
+  let e = Calc.effectiveness(t, DEX[mon.species].types); const ab = mon.ability;
+  if (t === 'Ground' && (['Levitate','Eelevate'].includes(ab) || mon.item === 'Air Balloon')) e = 0;
+  if (t === 'Fire' && ['Flash Fire','Well-Baked Body'].includes(ab)) e = 0;
+  if (t === 'Water' && ['Water Absorb','Storm Drain','Dry Skin'].includes(ab)) e = 0;
+  if (t === 'Electric' && ['Volt Absorb','Lightning Rod','Motor Drive'].includes(ab)) e = 0;
+  if (t === 'Grass' && ab === 'Sap Sipper') e = 0;
+  if ((t === 'Fire' || t === 'Ice') && ab === 'Thick Fat') e *= 0.5;
+  return e;
+}
+const multTxt = m => m === 0 ? '0' : m === 0.25 ? '¼' : m === 0.5 ? '½' : m === 1 ? '' : m + '×';
+function typeChart() {
+  const ours = team.map(s => teamMon(s, megaShow));
+  const rows = TYPES.map(t => { const ms = ours.map(o => defMult(o, t)); return { t, ms, weak: ms.filter(m => m > 1).length, res: ms.filter(m => m < 1).length }; });
+  return `<div class="scroll"><table class="tc"><thead><tr><th>Attack</th>${ours.map(o => `<th class="c">${spr(o.species, 34, { align: 'center' })}</th>`).join('')}<th class="r">Weak</th><th class="r">Resist</th></tr></thead><tbody>
+   ${rows.map(r => `<tr class="${r.weak >= 3 && r.res <= 1 ? 'shared' : ''}"><td>${tyChip(r.t)}</td>${r.ms.map(m => `<td class="c m${String(m).replace('.', '')}">${multTxt(m)}</td>`).join('')}<td class="r num">${r.weak || ''}</td><td class="r num">${r.res || ''}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+function coverage() {
+  const ours = team.map(s => teamMon(s, megaShow));
+  return `<div class="cov">${TYPES.map(T => {
+    let best = 0, who = [];
+    ours.forEach(o => o.moves.forEach(m => { const mv = MOVES[m]; if (!mv || mv.cat === 'St') return; let e = (CHART[mv.type] || {})[T]; if (e === undefined) e = 1; if (m === 'Freeze-Dry' && T === 'Water') e = 2; if (e > best) { best = e; who = [m]; } else if (e === best && !who.includes(m)) who.push(m); }));
+    return `<div class="cv ${best > 1 ? 'se' : best < 1 ? 'nve' : ''}">${tyChip(T)}<b class="num">${best}×</b><small>${esc(best > 1 ? who.slice(0, 3).join(', ') : best < 1 ? 'nothing hits it neutrally' : 'neutral only')}</small></div>`;
+  }).join('')}</div>`;
 }
 function speedNeighbours(v) {
   const list = KEYS.map(k => ({ k, v: Calc.speedOf(threatMon(k)) }));
-  const below = list.filter(x => x.v < v).sort((a, b) => b.v - a.v)[0];
-  const above = list.filter(x => x.v > v).sort((a, b) => a.v - b.v)[0];
-  const ties = list.filter(x => x.v === v);
-  return { below, above, ties };
+  return { below: list.filter(x => x.v < v).sort((a, b) => b.v - a.v)[0], above: list.filter(x => x.v > v).sort((a, b) => a.v - b.v)[0], ties: list.filter(x => x.v === v) };
 }
 function roleCard(s) {
   const mon = teamMon(s, true), r = ROLES[s.id] || { role: '', notes: [] };
@@ -104,32 +141,33 @@ function roleCard(s) {
   const threats = KEYS.map(k => Calc.best(threatMon(k), mon, NEUTRAL)).filter(Boolean).sort((a, b) => b.maxPct - a.maxPct).slice(0, 3);
   const targets = KEYS.map(k => Calc.best(mon, threatMon(k), NEUTRAL)).filter(x => x && !x.immune).sort((a, b) => b.minPct - a.minPct).slice(0, 3);
   const sp = n => `${disp(THREATS[n.k].species)} (${n.v})`;
-  return `<div class="panel"><h3>${esc(disp(mon.species))}</h3><p style="margin:6px 0">${esc(r.role)}</p>
+  const li = (who, txt, r2, good) => `<li class="hit">${spr(who, 34, { align: 'center' })}<span>${txt}<br><span class="num">${pct(r2)}</span> ${koTag(r2.ko, good)}</span></li>`;
+  return `<div class="panel role"><div class="rhd">${spr(mon.species, 72)}<div><h3>${esc(disp(mon.species))}</h3><p>${esc(r.role)}</p></div></div>
    <ul class="clean">${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
-   <p style="margin:10px 0 2px"><strong>Speed ${v}</strong> <span class="tag">at estimated meta spreads</span></p>
-   <p style="margin:0;font-size:15px;color:var(--muted)">${nb.below ? 'Outspeeds ' + esc(sp(nb.below)) : 'Slowest of the meta sets'}${nb.ties.length ? ' · ties ' + esc(nb.ties.map(sp).join(', ')) : ''}${nb.above ? ' · outsped by ' + esc(sp(nb.above)) : ''}</p>
-   <p style="margin:10px 0 2px"><strong>Hits hardest</strong></p>
-   <ul class="clean">${targets.map(t => `<li>${esc(t.move)} → ${esc(disp(t.D.species))}: ${pct(t)} <span class="tag ${/OHKO/.test(t.ko) ? 'ok' : ''}">${esc(t.ko)}</span></li>`).join('')}</ul>
-   <p style="margin:10px 0 2px"><strong>Biggest hits it takes</strong></p>
-   <ul class="clean">${threats.map(t => `<li>${esc(disp(t.A.species))} ${esc(t.move)}: ${pct(t)} <span class="tag ${/OHKO/.test(t.ko) ? 'hot' : ''}">${esc(t.ko)}</span></li>`).join('')}</ul></div>`;
+   <div class="spdline"><b class="num">${v}</b><span>Speed — ${nb.below ? 'outspeeds ' + esc(sp(nb.below)) : 'slowest of the meta sets'}${nb.ties.length ? ', ties ' + esc(nb.ties.map(sp).join(', ')) : ''}${nb.above ? ', outsped by ' + esc(sp(nb.above)) : ''}</span></div>
+   <h4>Hits hardest</h4><ul class="hits">${targets.map(t => li(t.D.species, `${esc(t.move)} → ${esc(disp(t.D.species))}`, t, true)).join('')}</ul>
+   <h4>Biggest hits it takes</h4><ul class="hits">${threats.map(t => li(t.A.species, `${esc(disp(t.A.species))} ${esc(t.move)}`, t, false)).join('')}</ul></div>`;
 }
 function teamText() {
   const st = ['HP','Atk','Def','SpA','SpD','Spe'];
-  return team.map(s => `${disp(s.species)} @ ${s.item === 'Mega Stone' ? (s.species + 'ite') : s.item}\nAbility: ${s.ability}\nStat Points: ${s.sp.map((v, i) => v ? `${v} ${st[i]}` : '').filter(Boolean).join(' / ')}\n${s.nature} Nature\n${s.moves.map(m => '- ' + m).join('\n')}`).join('\n\n');
+  return team.map(s => `${disp(s.species)} @ ${s.item === 'Mega Stone' ? s.species + 'ite' : s.item}\nAbility: ${s.ability}\nStat Points: ${s.sp.map((v, i) => v ? `${v} ${st[i]}` : '').filter(Boolean).join(' / ')}\n${s.nature} Nature\n${s.moves.map(m => '- ' + m).join('\n')}`).join('\n\n');
 }
 function renderTeam() {
   view.innerHTML = `
-  <h2>Six Pokémon, one Mega</h2>
-  <p class="lede">Cybertron's exact sets from the in-game sheet. Flip between moves and stats like the game's L/R toggle; edit any set and every calc in the app follows.</p>
+  <div class="lead-in"><h2>Six Pokémon, one Mega</h2><p class="lede">Cybertron's exact sets from the in-game sheet. Flip between moves and stats like the game's L/R toggle; edit a set and every calc in the app follows.</p></div>
   <div class="sheet">
     <div class="bar"><span class="id">Team ID W9GY2UQ8G6 · CybertronVGC</span><span class="sp"></span>
       <div class="seg" role="group" aria-label="Sheet view"><button data-mode="moves" aria-pressed="${teamMode === 'moves'}">Moves &amp; More</button><button data-mode="stats" aria-pressed="${teamMode === 'stats'}">Stats</button></div>
-      <label class="chk" style="color:#fff;background:transparent;border-color:rgba(255,255,255,.35)"><input type="checkbox" id="megaShow" ${megaShow ? 'checked' : ''}> Show Mega Heatran</label>
-      <button id="editBtn" class="${editing ? 'pri' : ''}">${editing ? 'Done editing' : 'Edit sets'}</button>
+      <label class="chk inv"><input type="checkbox" id="megaShow" ${megaShow ? 'checked' : ''}> Mega Heatran</label>
+      <button id="editBtn" class="inv ${editing ? 'pri' : ''}">${editing ? 'Done editing' : 'Edit sets'}</button>
     </div>
     <div class="cards">${team.map(card).join('')}</div>
   </div>
-  <section><h2>What each set is doing</h2><p class="lede">Roles from the video, plus live numbers: speed against the meta sets, the biggest hits each Pokémon deals and takes (no weather or terrain, spread moves hitting two targets).</p>
+  <section class="grid2 tight">
+    <div class="panel"><h3>Defensive type chart</h3><p class="desc">Abilities included (Levitate, Flash Fire on regular Heatran). Rows tinted where three or more share a weakness.</p>${typeChart()}</div>
+    <div class="panel"><h3>Offensive coverage</h3><p class="desc">Best multiplier your 24 moves get on each type.</p>${coverage()}</div>
+  </section>
+  <section><h2>What each set is doing</h2><p class="lede">Roles from the video plus live numbers against the meta sets (no weather or terrain; spread moves hit two).</p>
     <div class="grid3">${team.map(roleCard).join('')}</div></section>
   <section class="row"><button id="copyTeam">Copy team as text</button><button id="resetTeam">Reset to Cybertron's sets</button></section>`;
   $$('.seg button', view).forEach(b => b.onclick = () => { teamMode = b.dataset.mode; store.set('teamMode', teamMode); renderTeam(); });
@@ -137,13 +175,17 @@ function renderTeam() {
   $('#editBtn').onclick = () => { editing = !editing; renderTeam(); };
   $('#copyTeam').onclick = () => copyText(teamText());
   $('#resetTeam').onclick = () => { team = clone(TEAM_DEFAULT); saveTeam(); editing = false; renderTeam(); toast('Sets reset'); };
-  $$('.card.edit', view).forEach(c => c.addEventListener('change', e => {
-    const s = team[+c.dataset.i], k = e.target.dataset.e, v = e.target.value;
-    if (k === 'nature' || k === 'item' || k === 'ability') s[k] = v;
-    else if (k.startsWith('sp')) s.sp[+k[2]] = Math.max(0, Math.min(32, +v || 0));
-    else if (k[0] === 'm' && MOVES[v]) s.moves[+k[1]] = v;
-    saveTeam(); renderTeam();
-  }));
+  $$('.card.edit', view).forEach(c => {
+    const s = team[+c.dataset.i];
+    c.addEventListener('change', e => {
+      const k = e.target.dataset.e; if (!k) return; const v = e.target.value;
+      if (k === 'nature' || k === 'ability') s[k] = v;
+      else if (k.startsWith('sp')) s.sp[+k[2]] = Math.max(0, Math.min(32, +v || 0));
+      saveTeam(); renderTeam();
+    });
+    acItem($('[data-ac="item"]', c), () => s.mega || s.species, v => { s.item = v; saveTeam(); });
+    $$('[data-ac="move"]', c).forEach(inp => acMove(inp, () => s.mega || s.species, v => { if (v) { s.moves[+inp.dataset.j] = v; saveTeam(); } }));
+  });
 }
 
 /* =========================================================
@@ -154,26 +196,23 @@ function speedEntries() {
   const out = [];
   team.forEach(s => {
     const b = teamMon(s, false), o = { tailwind: SPD.ourTW };
-    out.push({ side: 'us', name: disp(s.species), sp: s.species, label: `${s.nature}, ${s.sp[5]} Spe SP`, v: Calc.speedOf(b, o) });
-    if (s.mega) out.push({ side: 'us', name: disp(s.mega), sp: s.mega, label: 'after Mega Evolving', v: Calc.speedOf(teamMon(s, true), o) });
-    if (s.ability === 'Unburden') out.push({ side: 'us', name: disp(s.species), sp: s.species, label: 'Unburden active (Seed consumed)', v: Calc.speedOf(b, { ...o, unburden: true }) });
-    if (s.ability === 'Battle Bond') out.push({ side: 'us', name: disp(s.species), sp: s.species, label: '+1 after a Battle Bond KO', v: Calc.speedOf({ ...b, boosts: { spe: 1 } }, o) });
+    out.push({ side: 'us', sp: s.species, label: `${s.nature}, ${s.sp[5]} Spe SP`, v: Calc.speedOf(b, o) });
+    if (s.mega) out.push({ side: 'us', sp: s.mega, label: 'after Mega Evolving', v: Calc.speedOf(teamMon(s, true), o) });
+    if (s.ability === 'Unburden') out.push({ side: 'us', sp: s.species, label: 'Unburden active (Seed consumed)', v: Calc.speedOf(b, { ...o, unburden: true }) });
+    if (s.ability === 'Battle Bond') out.push({ side: 'us', sp: s.species, label: '+1 after a Battle Bond KO', v: Calc.speedOf({ ...b, boosts: { spe: 1 } }, o) });
   });
   const o = { tailwind: SPD.theirTW, stage: SPD.icy ? -1 : 0 };
   KEYS.forEach(k => {
-    const t = THREATS[k], m = threatMon(k), u = usageOf(k);
-    out.push({ side: 'them', name: disp(t.species), sp: t.species, label: `${t.nature}, ${t.sp[5]} Spe SP (est.)${u ? ' · ' + u.toFixed(1) + '% usage' : ''}`, v: Calc.speedOf(m, o), key: k });
-    if (SPD.all) {
-      const est = Calc.speedOf(m, o);
-      [['Timid', 32, 'max speed, + nature'], ['Hardy', 32, 'max speed, neutral'], ['Hardy', 0, 'no speed investment'], ['Brave', 0, 'minimum speed (Trick Room)']].forEach(([nat, sp, lbl]) => {
-        const mm = { ...m, nature: nat, sp: [...m.sp.slice(0, 5), sp], item: m.item === 'Choice Scarf' ? '(none)' : m.item };
-        const v = Calc.speedOf(mm, o); if (v !== est) out.push({ side: 'them', name: disp(t.species), sp: t.species, label: lbl, v, bench: true });
-      });
-    }
+    const t = THREATS[k], m = threatMon(k), u = usageOf(k), est = Calc.speedOf(m, o);
+    out.push({ side: 'them', sp: t.species, label: `${t.nature}, ${t.sp[5]} Spe SP (est.)${u ? ' · ' + u.toFixed(1) + '% usage' : ''}`, v: est, key: k });
+    if (SPD.all) [['Timid', 32, 'max speed, + nature'], ['Hardy', 32, 'max speed, neutral'], ['Hardy', 0, 'no speed investment'], ['Brave', 0, 'minimum speed (Trick Room)']].forEach(([nat, sp, lbl]) => {
+      const v = Calc.speedOf({ ...m, nature: nat, sp: [...m.sp.slice(0, 5), sp], item: m.item === 'Choice Scarf' ? '(none)' : m.item }, o);
+      if (v !== est) out.push({ side: 'them', sp: t.species, label: lbl, v, bench: true });
+    });
   });
   if (SPD.custom && DEX[SPD.custom.species]) {
-    const c = SPD.custom, m = { species: c.species, nature: c.nature, sp: [0, 0, 0, 0, 0, +c.spe || 0], item: c.scarf ? 'Choice Scarf' : '', boosts: {} };
-    out.push({ side: 'custom', name: disp(c.species), sp: c.species, label: `custom: ${c.nature}, ${c.spe} SP${c.scarf ? ', Scarf' : ''}${c.tw ? ', Tailwind' : ''}`, v: Calc.speedOf(m, { tailwind: c.tw }) });
+    const c = SPD.custom;
+    out.push({ side: 'custom', sp: c.species, label: `your check: ${c.nature}, ${c.spe} SP${c.scarf ? ', Scarf' : ''}${c.tw ? ', Tailwind' : ''}`, v: Calc.speedOf({ species: c.species, nature: c.nature, sp: [0, 0, 0, 0, 0, +c.spe || 0], item: c.scarf ? 'Choice Scarf' : '', boosts: {} }, { tailwind: c.tw }) });
   }
   out.sort((a, b) => SPD.tr ? a.v - b.v : b.v - a.v);
   return out;
@@ -184,29 +223,29 @@ function renderSpeed() {
   const chk = (k, l) => `<label class="chk"><input type="checkbox" data-s="${k}" ${SPD[k] ? 'checked' : ''}> ${l}</label>`;
   const c = SPD.custom || { species: 'Garchomp', nature: 'Jolly', spe: 32, scarf: false, tw: false };
   view.innerHTML = `
-  <h2>Speed tiers</h2>
-  <p class="lede">Your Pokémon (violet) against every meta set at its estimated spread. Toggle Tailwind, Icy Wind and Trick Room to see turn order flip. Priority moves (Fake Out, Water Shuriken, Grassy Glide, Sucker Punch, Prankster Tailwind) skip this order entirely.</p>
-  <div class="fieldbar">${chk('ourTW', 'Your Tailwind')}${chk('theirTW', 'Their Tailwind')}${chk('icy', 'Icy Wind hit them (−1)')}${chk('tr', 'Trick Room (slowest first)')}${chk('all', 'Show all speed benchmarks')}</div>
-  <div class="panel" style="margin-bottom:14px"><div class="row" style="align-items:flex-end">
-    <label class="f">Check a Pokémon<input list="dexlist" id="cSp" value="${esc(c.species)}"></label>
-    <label class="f">Nature<select id="cNat">${opts(Object.keys(NATURES), c.nature)}</select></label>
+  <div class="lead-in"><h2>Speed tiers</h2><p class="lede">Your Pokémon (violet) against every meta set at its estimated spread. Toggle Tailwind, Icy Wind and Trick Room to watch the order flip. Priority moves (Fake Out, Water Shuriken, Grassy Glide, Sucker Punch, Prankster Tailwind) skip this order.</p></div>
+  <div class="fieldbar">${chk('ourTW', 'Your Tailwind')}${chk('theirTW', 'Their Tailwind')}${chk('icy', 'Icy Wind hit them (−1)')}${chk('tr', 'Trick Room (slowest first)')}${chk('all', 'All speed benchmarks')}</div>
+  <div class="panel checker"><div class="ck-spr" id="ckSpr">${spr(c.species, 64, { align: 'center' })}</div>
+    <label class="f grow">Check any Pokémon<input id="cSp" value="${esc(disp(c.species))}"></label>
+    <label class="f">Nature<select id="cNat">${natOpts(c.nature)}</select></label>
     <label class="f">Spe SP<input type="number" id="cSpe" min="0" max="32" value="${c.spe}"></label>
-    <label class="chk"><input type="checkbox" id="cScarf" ${c.scarf ? 'checked' : ''}> Choice Scarf</label>
+    <label class="chk"><input type="checkbox" id="cScarf" ${c.scarf ? 'checked' : ''}> Scarf</label>
     <label class="chk"><input type="checkbox" id="cTw" ${c.tw ? 'checked' : ''}> Tailwind</label>
     <button id="cAdd" class="pri">Place on ladder</button>${SPD.custom ? '<button id="cClr">Clear</button>' : ''}
-  </div></div>
+  </div>
   <div class="ladder">${list.map(x => {
     const tie = x.side !== 'us' && usSpeeds.has(x.v);
     return `<div class="lr ${x.side === 'us' ? 'ours' : ''} ${tie ? 'tie' : ''} ${x.side === 'custom' ? 'hit' : ''}">
-      <span class="spd">${x.v}</span>
-      <div><div class="mon">${dot(x.sp)}<strong>${esc(x.name)}</strong></div><div class="lbl">${esc(x.label)}${tie ? ' · speed tie with you' : ''}</div><div class="sb"><i style="width:${(x.v / top * 100).toFixed(1)}%"></i></div></div>
+      <span class="spd">${x.v}</span>${spr(x.sp, 44, { align: 'center' })}
+      <div class="lrb"><div><strong>${esc(disp(x.sp))}</strong> <span class="lbl">${esc(x.label)}${tie ? ' · speed tie with you' : ''}</span></div><div class="sb"><i style="width:${(x.v / top * 100).toFixed(1)}%"></i></div></div>
       <span class="tag">${x.side === 'us' ? 'You' : x.side === 'custom' ? 'Check' : x.bench ? 'Benchmark' : 'Meta'}</span></div>`;
   }).join('')}</div>`;
   $$('[data-s]', view).forEach(i => i.onchange = () => { SPD[i.dataset.s] = i.checked; store.set('spd', SPD); renderSpeed(); });
+  let picked = c.species;
+  acSpecies($('#cSp'), n => { picked = n; $('#ckSpr').innerHTML = spr(n, 64, { align: 'center' }); const k = exactThreat(n); if (k) { $('#cNat').value = THREATS[k].nature; $('#cSpe').value = THREATS[k].sp[5]; } });
   $('#cAdd').onclick = () => {
-    const sp = $('#cSp').value.trim(); if (!DEX[sp]) { toast('Pick a Pokémon from the list'); return; }
-    SPD.custom = { species: sp, nature: $('#cNat').value, spe: Math.max(0, Math.min(32, +$('#cSpe').value || 0)), scarf: $('#cScarf').checked, tw: $('#cTw').checked };
-    store.set('spd', SPD); renderSpeed(); $('.lr.hit')?.scrollIntoView({ block: 'center' });
+    SPD.custom = { species: picked, nature: $('#cNat').value, spe: Math.max(0, Math.min(32, +$('#cSpe').value || 0)), scarf: $('#cScarf').checked, tw: $('#cTw').checked };
+    store.set('spd', SPD); renderSpeed(); $('.lr.hit')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   };
   if ($('#cClr')) $('#cClr').onclick = () => { SPD.custom = null; store.set('spd', SPD); renderSpeed(); };
 }
@@ -214,9 +253,9 @@ function renderSpeed() {
 /* =========================================================
    DAMAGE CALC
    ========================================================= */
-const CS = store.get('calc', null) || { a: teamMon(teamById('heatran'), true), d: threatMon('drago'), sel: 0, presetA: 't1m', presetD: 'm:drago',
+const CS = store.get('calc2', null) || { a: teamMon(teamById('heatran'), true), d: threatMon('drago'), sel: 0, presetA: 't1m', presetD: 'm:drago',
   field: { weather: 'none', terrain: 'none', screenA: 'none', screenD: 'none', crit: false, spread: true, helpingHand: false, fainted: 0, bp: '' } };
-const saveCalc = () => store.set('calc', CS);
+const saveCalc = () => store.set('calc2', CS);
 function presetOptions(cur) {
   const t = team.map((s, i) => `<option value="t${i}"${cur === 't' + i ? ' selected' : ''}>${esc(disp(s.species))}</option>` + (s.mega ? `<option value="t${i}m"${cur === 't' + i + 'm' ? ' selected' : ''}>${esc(disp(s.mega))}</option>` : '')).join('');
   const m = KEYS.map(k => `<option value="m:${k}"${cur === 'm:' + k ? ' selected' : ''}>${esc(disp(THREATS[k].species))} · ${esc(THREATS[k].item === 'Mega Stone' ? 'Mega' : THREATS[k].item)}</option>`).join('');
@@ -228,28 +267,36 @@ function loadPreset(v) {
   if (v.startsWith('m:')) return THREATS[v.slice(2)] ? threatMon(v.slice(2)) : null;
   return null;
 }
+function loadSpecies(side, name) {
+  const P = 'preset' + side.toUpperCase();
+  const ti = team.findIndex(s => s.species === name || s.mega === name);
+  if (ti >= 0) { CS[side] = teamMon(team[ti], team[ti].mega === name); CS[P] = 't' + ti + (team[ti].mega === name ? 'm' : ''); toast(`Loaded your ${disp(name)}`); return; }
+  const k = exactThreat(name);
+  if (k) { CS[side] = threatMon(k); CS[P] = 'm:' + k; toast(`Loaded the common ${disp(name)} set`); return; }
+  const m = CS[side]; m.species = name; m.ability = (ABIL[name] || [''])[0]; if (m.item === 'Mega Stone' && !/-Mega/.test(name)) m.item = '(none)';
+  const known = [...Search.knownMoves(name).keys()]; m.moves = known.length ? known.slice(0, 4) : m.moves;
+  CS[P] = '';
+}
 function sidePanel(side) {
   const m = CS[side], st = Calc.statsOf(m) || {}, tot = (m.sp || []).reduce((a, b) => a + b, 0);
   const bo = k => `<select data-k="boost-${k}" aria-label="${STAT_LABEL[k]} boost">${[6,5,4,3,2,1,0,-1,-2,-3,-4,-5,-6].map(n => `<option value="${n}"${(m.boosts?.[k] || 0) === n ? ' selected' : ''}>${n > 0 ? '+' + n : n}</option>`).join('')}</select>`;
   return `<div class="panel side" data-side="${side}">
-   <h3>${dot(m.species)}${side === 'a' ? 'Attacker' : 'Defender'} <span class="sp"></span><span class="tag">Speed ${Calc.speedOf(m)}</span></h3>
+   <div class="sidehd">${spr(m.species, 64, { align: 'center' })}<div class="grow"><label class="f">${side === 'a' ? 'Attacker' : 'Defender'}<input data-ac="species" value="${esc(disp(m.species))}"></label><div class="tys">${types(m.species)} <span class="tag">Speed ${Calc.speedOf(m)}</span></div></div></div>
+   <label class="f">Load a set<select data-k="preset">${presetOptions(CS['preset' + side.toUpperCase()])}</select></label>
    <div class="fields">
-    <label class="f wide">Preset<select data-k="preset">${presetOptions(CS['preset' + side.toUpperCase()])}</select></label>
-    <label class="f wide">Pokémon<input list="dexlist" data-k="species" value="${esc(m.species)}"></label>
-    <div class="wide">${types(m.species)}</div>
-    <label class="f">Nature<select data-k="nature">${opts(Object.keys(NATURES), m.nature)}</select></label>
-    <label class="f">Item<select data-k="item">${opts(ITEMS, m.item || '(none)')}</select></label>
-    <label class="f">Ability<select data-k="ability">${opts(abilityList(m.species, m.ability), m.ability)}</select></label>
+    <label class="f wide">Nature<select data-k="nature">${natOpts(m.nature)}</select></label>
+    <label class="f wide">Item<input data-ac="item" value="${esc(m.item || '(none)')}"></label>
+    <label class="f wide">Ability<select data-k="ability">${opts(abilityList(m.species, m.ability), m.ability)}</select></label>
     <label class="f">Status<select data-k="status">${[['', 'Healthy'], ['brn', 'Burned'], ['psn', 'Poisoned'], ['par', 'Paralysed']].map(([v, l]) => `<option value="${v}"${(m.status || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-    <label class="f">Current HP %<input type="number" data-k="hpPct" min="1" max="100" value="${m.hpPct ?? 100}"></label>
+    <label class="f">HP %<input type="number" data-k="hpPct" min="1" max="100" value="${m.hpPct ?? 100}"></label>
    </div>
    <div class="sptab"><span class="tag">Stat</span><span class="tag">SP</span><span class="tag">Value</span><span class="tag">Boost</span>
     ${STATS.map((k, i) => `<strong>${STAT_LABEL[k]}</strong><input type="number" min="0" max="32" data-k="sp${i}" value="${m.sp[i]}" aria-label="${STAT_LABEL[k]} stat points"><span class="num" data-stat="${side}${k}">${st[k] ?? ''}</span>${k === 'hp' ? '<span></span>' : bo(k)}`).join('')}
     <span class="tot" data-tot="${side}">${tot}/66 SP${tot > 66 ? ' — over 66' : ''}</span></div>
-   <div class="fields">${[0, 1, 2, 3].map(j => `<input list="movelist" data-k="move${j}" value="${esc(m.moves?.[j] || '')}" aria-label="Move ${j + 1}" placeholder="Move ${j + 1}">`).join('')}</div>
+   <div class="fields mvin">${[0, 1, 2, 3].map(j => `<input data-ac="move" data-j="${j}" value="${esc(m.moves?.[j] || '')}" aria-label="Move ${j + 1}" placeholder="Move ${j + 1}">`).join('')}</div>
   </div>`;
 }
-function fieldFor(dir) { // dir 'ad' = a attacks d
+function fieldFor(dir) {
   const f = CS.field;
   return { weather: f.weather, terrain: f.terrain, crit: f.crit, spread: f.spread, helpingHand: f.helpingHand, fainted: +f.fainted || 0, bp: f.bp ? +f.bp : 0, screen: dir === 'ad' ? f.screenD : f.screenA };
 }
@@ -262,30 +309,48 @@ function descLine(r) {
   const it = m => m.item && !['(none)', 'Mega Stone'].includes(m.item) ? m.item + ' ' : '';
   return `${b(A.boosts?.[ak] || 0)}${A.sp[ai]}${nat(A, ak)} ${STAT_LABEL[ak]} ${it(A)}${disp(A.species)} ${r.move}${r.isSpread ? ' (spread)' : ''} vs. ${b(D.boosts?.[dk] || 0)}${D.sp[0]} HP / ${D.sp[di]}${nat(D, dk)} ${STAT_LABEL[dk]} ${it(D)}${disp(D.species)}${r.crit ? ' on a critical hit' : ''}: ${r.min}–${r.max} (${r.minPct}–${r.maxPct}%) — ${r.ko}`;
 }
+const hpCol = p => p > 50 ? 'var(--hp-g)' : p > 20 ? 'var(--hp-y)' : 'var(--hp-r)';
+function scene(A, D, r) {
+  const dHP = D.hpPct ?? 100, aHP = A.hpPct ?? 100;
+  let lo = dHP, hi = dHP;
+  if (r && !r.immune && !r.blocked) { lo = Math.max(0, dHP - r.maxPct); hi = Math.max(0, dHP - r.minPct); }
+  const txt = !r ? '' : r.immune ? 'No effect' : r.blocked ? 'Blocked' : hi <= 0 ? 'Knocked out by every roll' : lo <= 0 ? `KO on some rolls · up to ${hi.toFixed(1)}% left` : `${lo.toFixed(1)}–${hi.toFixed(1)}% HP left`;
+  return `<div class="scene" aria-label="Battle preview">
+    <div class="pad pf"></div><div class="pad pa"></div>
+    <div class="mon-f">${spr(D.species, 118)}</div>
+    <div class="mon-a">${spr(A.species, 140, { back: true })}</div>
+    <div class="hpbox hf"><div class="hpn"><b>${esc(disp(D.species))}</b><span>Lv50</span></div><div class="hp"><i class="left" style="width:${lo}%;background:${hpCol(lo)}"></i><i class="rng" style="left:${lo}%;width:${hi - lo}%;--hc:${hpCol(hi)}"></i></div><div class="hpt">${esc(txt)}</div></div>
+    <div class="hpbox ha"><div class="hpn"><b>${esc(disp(A.species))}</b><span>Lv50</span></div><div class="hp"><i class="left" style="width:${aHP}%;background:${hpCol(aHP)}"></i></div><div class="hpt">${Calc.statsOf(A).hp} HP${aHP < 100 ? ' · at ' + aHP + '%' : ''}</div></div>
+  </div>`;
+}
 function moveButtons(A, D, dir) {
-  return (A.moves || []).map((m, j) => {
+  return (A.moves || []).filter(Boolean).map((m, j) => {
+    const mv = MOVES[m]; if (!mv) return '';
     const r = Calc.damage(A, D, m, fieldFor(dir));
-    if (!r) return MOVES[m] ? `<button class="mvb" disabled><span>${esc(m)}</span><span class="pct">status</span></button>` : '';
-    return `<button class="mvb" data-dir="${dir}" data-j="${j}" aria-pressed="${dir === 'ad' && CS.sel === j}"><span><span class="dot" style="--c:${TYPE_COLORS[r.type] || '#999'}"></span> ${esc(m)}</span><span class="pct">${pct(r)}</span><span class="ko">${esc(r.ko)}${r.notes.length ? ' · ' + esc(r.notes[0]) : ''}</span></button>`;
+    const dotc = `<span class="mvdot sm" style="--c:${TYPE_COLORS[mv.type]}">${mv.cat === 'P' ? 'P' : mv.cat === 'S' ? 'S' : '·'}</span>`;
+    if (!r) return `<button class="mvb" disabled><span class="mvn">${dotc}${esc(m)}</span><span class="pct">status</span></button>`;
+    const j2 = (A.moves || []).indexOf(m);
+    return `<button class="mvb" data-dir="${dir}" data-j="${j2}" aria-pressed="${dir === 'ad' && CS.sel === j2}"><span class="mvn">${dotc}${esc(m)}</span><span class="pct">${pct(r)}</span>${dbar(r)}<span class="ko">${esc(r.ko)}${r.notes.length ? ' · ' + esc(r.notes[0]) : ''}</span></button>`;
   }).join('');
 }
 function resultsHTML() {
   const A = CS.a, D = CS.d;
-  if (!DEX[A.species] || !DEX[D.species]) return '<div class="empty">Pick two Pokémon from the list.</div>';
+  if (!DEX[A.species] || !DEX[D.species]) return '<div class="empty">Pick two Pokémon.</div>';
+  if (!A.moves?.[CS.sel] || !MOVES[A.moves[CS.sel]] || MOVES[A.moves[CS.sel]].cat === 'St') CS.sel = Math.max(0, (A.moves || []).findIndex(m => MOVES[m] && MOVES[m].cat !== 'St'));
   const selMove = A.moves?.[CS.sel];
   const r = selMove ? Calc.damage(A, D, selMove, fieldFor('ad')) : null;
   const detail = r ? `
-    <div class="big num">${r.immune ? 'No effect' : r.blocked ? 'Blocked' : `${r.minPct}–${r.maxPct}<small>%</small>`}</div>
-    <div class="koline">${esc(r.ko)}${r.immune || r.blocked ? '' : ` · ${r.min}–${r.max} of ${r.hp} HP`}</div>
+    <div class="rowb"><div class="big num">${r.immune ? 'No effect' : r.blocked ? 'Blocked' : `${r.minPct}–${r.maxPct}<small>%</small>`}</div><div class="koline">${esc(r.ko)}${r.immune || r.blocked ? '' : `<br><span class="desc">${r.min}–${r.max} of ${r.hp} HP</span>`}</div></div>
     <p class="desc">${esc(descLine(r))}</p>
-    ${r.hitDist && r.hitDist.length > 1 ? `<p class="desc">Hits: ${r.hitDist.map(([n]) => { const lo = r.hitRolls.slice(0, n).reduce((s, x) => s + x[0], 0), hi = r.hitRolls.slice(0, n).reduce((s, x) => s + x[15], 0); return `${n} hits ${(lo / r.hp * 100).toFixed(1)}–${(hi / r.hp * 100).toFixed(1)}%`; }).join(' · ')}</p>` : ''}
-    ${r.immune || r.blocked ? '' : `<p class="rolls">Rolls${r.hitRolls?.length > 1 ? ' (per hit)' : ''}: ${r.rolls.join(', ')}</p>`}
-    ${r.notes.length ? `<ul class="clean" style="font-size:14px">${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}` : '<p class="desc">Pick one of the attacker\'s moves.</p>';
-  const sa = Calc.speedOf(A, { tailwind: false }), sd = Calc.speedOf(D);
-  return `<div class="row"><strong>${esc(disp(A.species))} → ${esc(disp(D.species))}</strong><span class="sp"></span><button id="swap">Swap sides</button></div>
+    ${r.hitDist && r.hitDist.length > 1 ? `<p class="desc">${r.hitDist.map(([n]) => { const lo = r.hitRolls.slice(0, n).reduce((s, x) => s + x[0], 0), hi = r.hitRolls.slice(0, n).reduce((s, x) => s + x[15], 0); return `${n} hits ${(lo / r.hp * 100).toFixed(1)}–${(hi / r.hp * 100).toFixed(1)}%`; }).join(' · ')}</p>` : ''}
+    ${r.immune || r.blocked ? '' : `<details class="rolls"><summary>All 16 damage rolls${r.hitRolls?.length > 1 ? ' (per hit)' : ''}</summary>${r.rolls.join(', ')}</details>`}
+    ${r.notes.length ? `<ul class="clean notes">${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}` : '<p class="desc">Give the attacker a damaging move.</p>';
+  const sa = Calc.speedOf(A), sd = Calc.speedOf(D);
+  return `${scene(A, D, r)}
+   <div class="row"><strong>${esc(disp(A.species))} → ${esc(disp(D.species))}</strong><span class="sp"></span><button id="swap" title="Swap attacker and defender">⇄ Swap</button></div>
    <div class="mvlist">${moveButtons(A, D, 'ad')}</div>
-   <div style="margin-top:14px">${detail}</div>
-   <h3 style="margin-top:18px">${esc(disp(D.species))} → ${esc(disp(A.species))}</h3>
+   <div class="detail">${detail}</div>
+   <h3 class="rev">${spr(D.species, 32, { align: 'center' })} ${esc(disp(D.species))} hits back</h3>
    <div class="mvlist">${moveButtons(D, A, 'da')}</div>
    <p class="desc">Speed: ${esc(disp(A.species))} ${sa} vs ${esc(disp(D.species))} ${sd} — ${sa > sd ? 'attacker moves first' : sa < sd ? 'defender moves first' : 'speed tie'} (same priority, no Trick Room).</p>`;
 }
@@ -297,46 +362,41 @@ function refreshCalc() {
   });
   $('#res').innerHTML = resultsHTML(); bindResults(); saveCalc();
 }
+function swapSides(sel) { [CS.a, CS.d] = [CS.d, CS.a]; [CS.presetA, CS.presetD] = [CS.presetD, CS.presetA]; [CS.field.screenA, CS.field.screenD] = [CS.field.screenD, CS.field.screenA]; CS.sel = sel; renderCalc(); }
 function bindResults() {
-  $('#swap').onclick = () => { [CS.a, CS.d] = [CS.d, CS.a]; [CS.presetA, CS.presetD] = [CS.presetD, CS.presetA]; [CS.field.screenA, CS.field.screenD] = [CS.field.screenD, CS.field.screenA]; CS.sel = 0; renderCalc(); };
-  $$('#res .mvb[data-dir]').forEach(b => b.onclick = () => {
-    if (b.dataset.dir === 'ad') { CS.sel = +b.dataset.j; }
-    else { [CS.a, CS.d] = [CS.d, CS.a]; [CS.presetA, CS.presetD] = [CS.presetD, CS.presetA]; [CS.field.screenA, CS.field.screenD] = [CS.field.screenD, CS.field.screenA]; CS.sel = +b.dataset.j; renderCalc(); return; }
-    refreshCalc();
-  });
+  $('#swap').onclick = () => swapSides(0);
+  $$('#res .mvb[data-dir]').forEach(b => b.onclick = () => { if (b.dataset.dir === 'ad') { CS.sel = +b.dataset.j; refreshCalc(); } else swapSides(+b.dataset.j); });
 }
 function renderCalc() {
   const f = CS.field, sel = (k, list) => `<select data-f="${k}" aria-label="${k}">${list.map(([v, l]) => `<option value="${v}"${f[k] === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
   const scr = [['none', 'No screens'], ['reflect', 'Reflect'], ['light', 'Light Screen'], ['veil', 'Aurora Veil']];
   view.innerHTML = `
-  <h2>Damage calculator</h2>
-  <p class="lede">Champions stat points, level 50, doubles. Load any of your sets or a meta set, then change anything. Click a move on the defender's side to calc it the other way round.</p>
+  <div class="lead-in"><h2>Damage calculator</h2><p class="lede">Type any Pokémon — “zard y”, “m heatran”, “chomp” all work — and its common set loads. Move and item boxes suggest what that Pokémon actually runs first.</p></div>
   <div class="fieldbar">
    <label class="f">Weather${sel('weather', [['none', 'None'], ['sun', 'Sun'], ['rain', 'Rain'], ['sand', 'Sand'], ['snow', 'Snow']])}</label>
    <label class="f">Terrain${sel('terrain', [['none', 'None'], ['grassy', 'Grassy'], ['psychic', 'Psychic'], ['electric', 'Electric'], ['misty', 'Misty']])}</label>
    <label class="f">Attacker's side${sel('screenA', scr)}</label>
    <label class="f">Defender's side${sel('screenD', scr)}</label>
-   <label class="f">Fainted allies (Last Respects)<input type="number" min="0" max="5" data-f="fainted" value="${f.fainted || 0}"></label>
+   <label class="f">Fainted allies<input type="number" min="0" max="5" data-f="fainted" value="${f.fainted || 0}" title="For Last Respects"></label>
    <label class="f">BP override<input type="number" min="0" max="300" data-f="bp" value="${f.bp || ''}" placeholder="—"></label>
-   <label class="chk"><input type="checkbox" data-f="spread" ${f.spread ? 'checked' : ''}> Spread move hits 2</label>
-   <label class="chk"><input type="checkbox" data-f="crit" ${f.crit ? 'checked' : ''}> Critical hit</label>
+   <label class="chk"><input type="checkbox" data-f="spread" ${f.spread ? 'checked' : ''}> Spread hits 2</label>
+   <label class="chk"><input type="checkbox" data-f="crit" ${f.crit ? 'checked' : ''}> Crit</label>
    <label class="chk"><input type="checkbox" data-f="helpingHand" ${f.helpingHand ? 'checked' : ''}> Helping Hand</label>
   </div>
   <div class="calc">${sidePanel('a')}<div class="panel res" id="res"></div>${sidePanel('d')}</div>`;
   $('#res').innerHTML = resultsHTML(); bindResults();
-  $$('[data-f]', view).forEach(el => el.addEventListener(el.type === 'number' ? 'input' : 'change', () => {
-    CS.field[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; refreshCalc();
-  }));
+  $$('[data-f]', view).forEach(el => el.addEventListener(el.type === 'number' ? 'input' : 'change', () => { CS.field[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; refreshCalc(); }));
   $$('.side', view).forEach(p => {
-    const side = p.dataset.side;
+    const side = p.dataset.side, P = 'preset' + side.toUpperCase();
+    acSpecies($('[data-ac="species"]', p), name => { loadSpecies(side, name); if (side === 'a') CS.sel = 0; renderCalc(); });
+    acItem($('[data-ac="item"]', p), () => CS[side].species, v => { CS[side].item = v; CS[P] = ''; refreshCalc(); });
+    $$('[data-ac="move"]', p).forEach(inp => acMove(inp, () => CS[side].species, v => { const m = CS[side]; m.moves = m.moves || []; m.moves[+inp.dataset.j] = v; CS[P] = ''; refreshCalc(); }));
     const handler = e => {
       const k = e.target.dataset.k; if (!k) return; const v = e.target.value, m = CS[side];
-      if (k === 'preset') { const n = loadPreset(v); if (n) { CS[side] = n; CS['preset' + side.toUpperCase()] = v; if (side === 'a') CS.sel = 0; renderCalc(); } return; }
-      CS['preset' + side.toUpperCase()] = '';
-      if (k === 'species') { if (!DEX[v]) return; m.species = v; m.ability = (ABIL[v] || [m.ability])[0] || ''; renderCalc(); return; }
+      if (k === 'preset') { const n = loadPreset(v); if (n) { CS[side] = n; CS[P] = v; if (side === 'a') CS.sel = 0; renderCalc(); } return; }
+      CS[P] = '';
       if (k.startsWith('sp')) m.sp[+k[2]] = Math.max(0, Math.min(32, +v || 0));
       else if (k.startsWith('boost-')) { m.boosts = m.boosts || {}; m.boosts[k.slice(6)] = +v; }
-      else if (k.startsWith('move')) { if (v && !MOVES[v]) return; m.moves = m.moves || []; m.moves[+k[4]] = v; }
       else if (k === 'hpPct') m.hpPct = Math.max(1, Math.min(100, +v || 100));
       else m[k] = v;
       refreshCalc();
@@ -353,7 +413,6 @@ function openCalc(a, d, presetA, presetD, moveName) {
 /* =========================================================
    MATCHUPS
    ========================================================= */
-const MX = { cache: new Map(), s: store.get('mx', { grassy: false, snow: false, veil: false, mega: true, mode: 'they', sort: 'usage' }) };
 function matrix() {
   const s = MX.s, key = JSON.stringify([s.grassy, s.snow, s.veil, s.mega]);
   if (MX.cache.has(key)) return MX.cache.get(key);
@@ -363,9 +422,7 @@ function matrix() {
     const t = threatMon(k);
     const they = ours.map(o => Calc.best(t, o, { ...F, screen: s.veil ? 'veil' : 'none' }));
     const we = ours.map(o => Calc.best(o, t, F));
-    const press = they.reduce((a, r) => a + Math.min(150, r ? r.maxPct : 0), 0) / 6;
-    const ans = Math.max(...we.map(r => r && !r.immune ? r.maxPct : 0));
-    return { k, t, they, we, press, ans, spe: Calc.speedOf(t), u: usageOf(k) };
+    return { k, t, they, we, press: they.reduce((a, r) => a + Math.min(150, r ? r.maxPct : 0), 0) / 6, ans: Math.max(...we.map(r => r && !r.immune ? r.maxPct : 0)), spe: Calc.speedOf(t), u: usageOf(k) };
   });
   const out = { rows, ours }; MX.cache.set(key, out); return out;
 }
@@ -377,19 +434,17 @@ function renderMatchups() {
   const s = MX.s, { rows, ours } = matrix();
   const sorted = [...rows].sort((a, b) => s.sort === 'usage' ? b.u - a.u : s.sort === 'threat' ? (b.press - b.ans / 2) - (a.press - a.ans / 2) : b.spe - a.spe);
   const chk = (k, l) => `<label class="chk"><input type="checkbox" data-m="${k}" ${s[k] ? 'checked' : ''}> ${l}</label>`;
-  const ourSpe = ours.map(o => Calc.speedOf(o));
   view.innerHTML = `
-  <h2>Matchup matrix</h2>
-  <p class="lede">Every meta set against your six, best move per cell. Spread moves assume two targets. Click any cell to open that exact calc.</p>
+  <div class="lead-in"><h2>Matchup matrix</h2><p class="lede">Every meta set against your six, best move per cell; spread moves assume two targets. Click a cell to open that exact calc.</p></div>
   <div class="fieldbar">
    <div class="seg" role="group" aria-label="Direction"><button data-mode="they" aria-pressed="${s.mode === 'they'}">How hard they hit you</button><button data-mode="we" aria-pressed="${s.mode === 'we'}">How hard you hit them</button></div>
    ${chk('mega', 'Mega Heatran')}${chk('grassy', 'Grassy Terrain')}${chk('snow', 'Snow')}${chk('veil', 'Aurora Veil on your side')}
    <label class="f">Sort<select id="mxSort">${[['usage', 'By usage'], ['threat', 'By threat to you'], ['speed', 'By speed']].map(([v, l]) => `<option value="${v}"${s.sort === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
   </div>
-  <div class="legend"><span><i style="${heat(30, s.mode)}"></i>30%</span><span><i style="${heat(60, s.mode)}"></i>60%</span><span><i style="${heat(100, s.mode)}"></i>100%+</span><span>KO = guaranteed OHKO · ✱ = possible OHKO · Sash = would KO, Focus Sash holds · shade = max roll</span></div>
-  <div class="scroll panel" style="margin-top:10px;padding:6px"><table class="hm">
-   <thead><tr><th>Meta set</th><th class="r">Speed</th>${ours.map((o, i) => `<th class="oc">${esc(disp(o.species))}<br><span class="tag">${ourSpe[i]}</span></th>`).join('')}<th class="r">Hits you (avg)</th><th class="r">Your best</th></tr></thead>
-   <tbody>${sorted.map(r => `<tr><td><div class="mon">${dot(r.t.species)}<strong>${esc(disp(r.t.species))}</strong></div><span class="tag">${r.u ? r.u.toFixed(1) + '%' : 'match log'}</span> <span class="tag">${esc(r.t.item === 'Mega Stone' ? 'Mega' : r.t.item)}</span></td>
+  <div class="legend"><span><i style="${heat(30, s.mode)}"></i>30%</span><span><i style="${heat(60, s.mode)}"></i>60%</span><span><i style="${heat(100, s.mode)}"></i>100%+</span><span>KO = guaranteed OHKO · ✱ = possible OHKO · Sash = Focus Sash holds</span></div>
+  <div class="scroll panel mxwrap"><table class="hm">
+   <thead><tr><th class="stick">Meta set</th><th class="r">Spe</th>${ours.map(o => `<th class="oc">${spr(o.species, 44, { align: 'center' })}<br>${esc(disp(o.species).replace('Alolan ', 'A-'))}<br><span class="tag">${Calc.speedOf(o)}</span></th>`).join('')}<th class="r">Hits you<br>(avg)</th><th class="r">Your<br>best</th></tr></thead>
+   <tbody>${sorted.map(r => `<tr><td class="stick"><div class="mrow">${spr(r.t.species, 40, { align: 'center' })}<div><strong>${esc(disp(r.t.species))}</strong><br><span class="tag">${r.u ? r.u.toFixed(1) + '%' : 'match log'}</span> <span class="tag">${esc(r.t.item === 'Mega Stone' ? 'Mega' : r.t.item)}</span></div></div></td>
      <td class="r num">${r.spe}</td>
      ${(s.mode === 'they' ? r.they : r.we).map((c, i) => {
        if (!c) return '<td class="c" style="background:var(--panel2)">—</td>';
@@ -402,7 +457,7 @@ function renderMatchups() {
   $('#mxSort').onchange = e => { s.sort = e.target.value; store.set('mx', s); renderMatchups(); };
   $$('td.c[data-k]', view).forEach(td => td.onclick = () => {
     const r = rows.find(x => x.k === td.dataset.k), i = +td.dataset.i, c = (s.mode === 'they' ? r.they : r.we)[i];
-    const ourI = team.indexOf(team[i]), oursPreset = 't' + ourI + (s.mega && team[i].mega ? 'm' : '');
+    const oursPreset = 't' + i + (s.mega && team[i].mega ? 'm' : '');
     CS.field = { ...CS.field, weather: s.snow ? 'snow' : 'none', terrain: s.grassy ? 'grassy' : 'none', spread: true, screenA: 'none', screenD: s.mode === 'they' && s.veil ? 'veil' : 'none' };
     if (s.mode === 'they') openCalc(threatMon(r.k), teamMon(team[i], s.mega), 'm:' + r.k, oursPreset, c.move);
     else openCalc(teamMon(team[i], s.mega), threatMon(r.k), oursPreset, 'm:' + r.k, c.move);
@@ -418,73 +473,62 @@ function oppSet(name) {
   const k = SPECIES_TO_THREAT[n] || SPECIES_TO_THREAT[baseName(n)];
   if (k) return threatMon(k);
   if (DEX[n]) return { species: n, item: '(none)', ability: (ABIL[n] || [''])[0], nature: 'Hardy', sp: [32, 0, 17, 0, 17, 0], moves: [], boosts: {}, hpPct: 100, generic: true };
-  return null;
+  const b = Search.bestSpecies(n); return b ? oppSet(b) : null;
 }
 function analyse(names) {
   const sets = names.map(oppSet).filter(Boolean);
   const megaTran = teamMon(teamById('heatran'), true);
   const typed = sets.map(s => ({ s, t: DEX[s.species].types, n: s.species }));
-  const inList = (list) => typed.filter(x => list.includes(x.n) || list.includes(baseName(x.n)) || list.includes(x.s.u));
-  const F = { ...NEUTRAL };
-  const flags = [];
+  const inList = list => typed.filter(x => list.includes(x.n) || list.includes(baseName(x.n)) || list.includes(x.s.u));
+  const F = { ...NEUTRAL }, flags = [];
   const sun = inList(DETECT.sun), rain = inList(DETECT.rain), sand = inList(DETECT.sand), snow = inList(DETECT.snow);
   const weather = [...sun, ...rain, ...sand];
-  const ghosts = typed.filter(x => x.t.includes('Ghost'));
-  const dragons = typed.filter(x => x.t.includes('Dragon'));
-  const steels = typed.filter(x => x.t.includes('Steel'));
-  const flyers = typed.filter(x => x.t.includes('Flying'));
+  const ghosts = typed.filter(x => x.t.includes('Ghost')), dragons = typed.filter(x => x.t.includes('Dragon')), steels = typed.filter(x => x.t.includes('Steel')), flyers = typed.filter(x => x.t.includes('Flying'));
   const tr = inList(DETECT.trickRoom), tw = inList(DETECT.tailwind), intim = typed.filter(x => x.s.ability === 'Intimidate' || DETECT.intimidate.includes(baseName(x.n)));
   const blockers = typed.filter(x => ['Armor Tail', 'Queenly Majesty'].includes(x.s.ability)), psyT = inList(DETECT.psychicTerrain);
   const zozo = inList(DETECT.dondozo), oppTran = typed.filter(x => baseName(x.n) === 'Heatran');
   const tranAnswers = sets.filter(s => { const r = Calc.best(s, megaTran, F); return r && r.minPct >= 100; });
-  const sneasMon = teamMon(teamById('sneasler'), true);
-  const sneasWalls = sets.filter(s => DEX[s.species].types.includes('Ghost') || s.ability === 'Unaware');
-  if (sun.length) flags.push(['hot', 'Sun: ' + sun.map(x => disp(x.n)).join(', ')]);
-  if (rain.length) flags.push(['hot', 'Rain: ' + rain.map(x => disp(x.n)).join(', ')]);
-  if (sand.length) flags.push(['hot', 'Sand: ' + sand.map(x => disp(x.n)).join(', ')]);
-  if (snow.length) flags.push(['', 'Their snow: ' + snow.map(x => disp(x.n)).join(', ')]);
-  if (tr.length) flags.push(['hot', 'Trick Room: ' + tr.map(x => disp(x.n)).join(', ')]);
-  if (tw.length) flags.push(['', 'Tailwind: ' + tw.map(x => disp(x.n)).join(', ')]);
-  if (blockers.length) flags.push(['hot', 'Blocks priority (Fake Out, Water Shuriken, Grassy Glide): ' + blockers.map(x => disp(x.n)).join(', ')]);
-  if (psyT.length) flags.push(['hot', 'Psychic Terrain blocks your priority: ' + psyT.map(x => disp(x.n)).join(', ')]);
+  const names2 = xs => xs.map(x => disp(x.n || x.species)).join(', ');
+  if (sun.length) flags.push(['hot', 'Sun: ' + names2(sun)]);
+  if (rain.length) flags.push(['hot', 'Rain: ' + names2(rain)]);
+  if (sand.length) flags.push(['hot', 'Sand: ' + names2(sand)]);
+  if (snow.length) flags.push(['', 'Their snow: ' + names2(snow)]);
+  if (tr.length) flags.push(['hot', 'Trick Room: ' + names2(tr)]);
+  if (tw.length) flags.push(['', 'Tailwind: ' + names2(tw)]);
+  if (blockers.length) flags.push(['hot', 'Blocks priority (Fake Out, Water Shuriken, Grassy Glide): ' + names2(blockers)]);
+  if (psyT.length) flags.push(['hot', 'Psychic Terrain blocks your priority: ' + names2(psyT)]);
   if (intim.length) flags.push(['', `Intimidate ×${intim.length}`]);
-  flags.push([ghosts.length ? 'hot' : 'ok', ghosts.length ? 'Ghosts wall Sneasler: ' + ghosts.map(x => disp(x.n)).join(', ') : 'No Ghost types — Sneasler is free to sweep']);
+  flags.push([ghosts.length ? 'hot' : 'ok', ghosts.length ? 'Ghosts wall Sneasler: ' + names2(ghosts) : 'No Ghost types — Sneasler is free to sweep']);
   if (zozo.length) flags.push(['hot', 'Dondozo: bring Ninetales over Heatran']);
   if (oppTran.length) flags.push(['ok', 'Opposing Heatran: Sneasler and High Horsepower pressure it']);
   flags.push([tranAnswers.length >= 3 ? 'hot' : '', `Guaranteed OHKO on Mega Heatran: ${tranAnswers.length ? tranAnswers.map(s => disp(s.species)).join(', ') : 'none'}`]);
-  if (dragons.length) flags.push(['', 'Dragons (Latias Draco Meteor targets): ' + dragons.map(x => disp(x.n)).join(', ')]);
-  if (steels.length) flags.push(['', 'Steel types wall Latias: ' + steels.map(x => disp(x.n)).join(', ')]);
-  if (flyers.length) flags.push(['', 'Flying types (Rillaboom weakness, immune to ground): ' + flyers.map(x => disp(x.n)).join(', ')]);
+  if (dragons.length) flags.push(['', 'Dragons for Latias: ' + names2(dragons)]);
+  if (steels.length) flags.push(['', 'Steel types wall Latias: ' + names2(steels)]);
+  if (flyers.length) flags.push(['', 'Flying (Rillaboom weakness, Ground-immune): ' + names2(flyers)]);
 
-  // Matchup value of a group of four of ours vs their six
   const value = ids => {
-    const ours = ids.map(id => teamMon(teamById(id), true));
-    let off = 0, def = 0;
+    const ours = ids.map(id => teamMon(teamById(id), true)); let off = 0, def = 0;
     for (const s of sets) {
       off += Math.min(1, Math.max(...ours.map(o => { const r = Calc.best(o, s, F); return r && !r.immune ? r.maxPct : 0; })) / 100);
       if (!s.generic) def += ours.reduce((a, o) => { const r = Calc.best(s, o, F); return a + Math.min(1, r ? r.maxPct / 100 : 0); }, 0) / ours.length;
     }
-    const n = Math.max(1, sets.length);
-    return 10 * off / n - 3 * def / n;
+    const n = Math.max(1, sets.length); return 10 * off / n - 3 * def / n;
   };
   const pickBest = (fixed, choices) => choices.map(c => ({ c, v: value([...fixed, c]) })).sort((a, b) => b.v - a.v)[0].c;
   const res = [];
-  // Combo 1
   { const last = pickBest(['greninja', 'heatran', 'rillaboom'], ['latias', 'sneasler']); const ids = ['greninja', 'heatran', 'rillaboom', last];
     const why = ['His default mode: fast Icy Wind + Heat Wave pressure from turn 1']; let sc = 2.5;
     if (!weather.length) { sc += 1; why.push('No opposing weather to fight'); }
-    if (tranAnswers.length >= 3) { sc -= 1.5; why.push('Several of their Pokémon hit Heatran hard — consider Heatran in the back'); }
+    if (tranAnswers.length >= 3) { sc -= 1.5; why.push('Several of their Pokémon OHKO Heatran — consider it in the back'); }
     if (blockers.length) { sc -= 1; why.push('Priority blockers stop Water Shuriken / Fake Out'); }
     why.push(last === 'latias' ? 'Latias in the back for speed control' : 'Sneasler in the back for burst damage');
     res.push({ c: COMBOS[0], ids, lead: ['greninja', 'heatran'], sc: sc + value(ids), why }); }
-  // Combo 2
   { const ids = ['greninja', 'heatran', 'latias', 'ninetales'], why = []; let sc = 0;
-    if (weather.length) { sc += 4; why.push('They have weather (' + weather.map(x => disp(x.n)).join(', ') + ') — Ninetales takes it back'); }
-    else if (snow.length) { sc += 2; why.push('Their snow (' + snow.map(x => disp(x.n)).join(', ') + '): Ninetales re-sets it last and keeps Veil up'); }
+    if (weather.length) { sc += 4; why.push('They have weather (' + names2(weather) + ') — Ninetales takes it back'); }
+    else if (snow.length) { sc += 2; why.push('Their snow (' + names2(snow) + '): Ninetales re-sets it last and keeps Veil up'); }
     else { sc -= 1; why.push('No weather to steal'); }
     if (tr.length) { sc += 0.5; why.push('Aurora Veil helps you survive a Trick Room turn'); }
     res.push({ c: COMBOS[1], ids, lead: ['greninja', 'heatran'], sc: sc + value(ids), why }); }
-  // Combo 3
   { const lead1 = pickBest(['latias', 'sneasler'], ['greninja', 'rillaboom']); const swap = zozo.length;
     const ids = [lead1, 'latias', swap ? 'ninetales' : 'heatran', 'sneasler'], why = []; let sc = 0;
     if (dragons.length) { sc += Math.min(2, dragons.length * 0.8); why.push('Latias can pressure their Dragons'); }
@@ -493,69 +537,84 @@ function analyse(names) {
     if (swap) { sc += 3.5; why.push('Dondozo present: his rule is Ninetales in for Heatran'); }
     if (steels.length >= 2) { sc -= 1; why.push('Steel types wall Latias'); }
     res.push({ c: COMBOS[2], ids, lead: [lead1, 'latias'], sc: sc + value(ids), why }); }
-  // Combo 4
   { const last = pickBest(['rillaboom', 'sneasler', 'heatran'], ['greninja', 'latias', 'ninetales']); const ids = ['rillaboom', 'sneasler', 'heatran', last], why = []; let sc = 0;
-    if (!ghosts.length) { sc += 3; why.push('No Ghost types to wall a +2 Sneasler'); } else { sc -= 1.5 * ghosts.length; why.push('Ghost types wall Sneasler (' + ghosts.map(x => disp(x.n)).join(', ') + ')'); }
+    if (!ghosts.length) { sc += 3; why.push('No Ghost types to wall a +2 Sneasler'); } else { sc -= 1.5 * ghosts.length; why.push('Ghost types wall Sneasler (' + names2(ghosts) + ')'); }
     if (oppTran.length) { sc += 2; why.push('Lots of pressure on their Heatran'); }
     if (intim.length) { sc -= intim.length; why.push('Intimidate blunts Sneasler'); }
     if (blockers.length) { sc -= 2; why.push('Armor Tail / Queenly Majesty stop Fake Out'); }
-    if (sneasWalls.some(s => s.ability === 'Unaware')) { sc -= 1; why.push('Unaware ignores Swords Dance boosts'); }
+    if (sets.some(s => s.ability === 'Unaware')) { sc -= 1; why.push('Unaware ignores Swords Dance boosts'); }
     res.push({ c: COMBOS[3], ids, lead: ['rillaboom', 'sneasler'], sc: sc + value(ids), why }); }
   res.sort((a, b) => b.sc - a.sc);
-
-  // Per-opponent table
   const ours = team.map(t => teamMon(t, true));
-  const table = sets.map(s => {
-    const ans = ours.map(o => Calc.best(o, s, F)).filter(r => r && !r.immune).sort((a, b) => b.maxPct - a.maxPct)[0];
-    const dang = s.generic ? null : ours.map(o => Calc.best(s, o, F)).filter(Boolean).sort((a, b) => b.maxPct - a.maxPct)[0];
-    return { s, ans, dang, spe: Calc.speedOf(s) };
-  });
+  const table = sets.map(s => ({ s, spe: Calc.speedOf(s),
+    ans: ours.map(o => Calc.best(o, s, F)).filter(r => r && !r.immune).sort((a, b) => b.maxPct - a.maxPct)[0],
+    dang: s.generic ? null : ours.map(o => Calc.best(s, o, F)).filter(Boolean).sort((a, b) => b.maxPct - a.maxPct)[0] }));
   const bases = new Set(sets.map(s => baseName(s.species)));
   const similar = GAMES.map(g => ({ g, n: g.opp.filter(o => bases.has(baseName((oppSet(o) || {}).species || o))).length })).filter(x => x.n >= 3).sort((a, b) => b.n - a.n);
   return { sets, flags, res, table, similar };
 }
-function renderPreview() {
+function tile(v, i) {
+  const set = v ? oppSet(v) : null, sp = set ? set.species : null;
+  return `<div class="tile ${sp ? 'filled' : ''}">${sp ? spr(sp, 76) : `<span class="spr ph" style="width:76px;height:76px">${i + 1}</span>`}
+    <input data-p="${i}" value="${sp ? esc(disp(sp)) : ''}" placeholder="Pokémon ${i + 1}" aria-label="Opponent ${i + 1}">
+    <div class="tys">${sp ? types(sp) : '&nbsp;'}</div>${sp ? `<button class="x" data-x="${i}" aria-label="Clear slot ${i + 1}">×</button>` : ''}</div>`;
+}
+function fillFrom(i, list) { list.forEach((n, j) => { if (i + j < 6) PV[i + j] = n; }); store.set('pv', PV); }
+function renderPreview(focusSlot) {
   const ex = [...GAMES.map(g => [`g${g.n}`, `His game ${g.n}: ${g.label}`]), ...TOP_TEAMS.map((t, i) => [`t${i}`, `Top team: ${t[0]} (${t[1]})`])];
   view.innerHTML = `
-  <h2>Team preview advisor</h2>
-  <p class="lede">Type their six (or load one of his games). The advisor scores Cybertron's four common leads against them using his rules plus live damage calcs, then shows who answers what.</p>
-  <div class="panel">
-   <div class="slots">${PV.map((v, i) => `<input list="pvlist" data-p="${i}" value="${esc(v)}" placeholder="Pokémon ${i + 1}" aria-label="Opponent ${i + 1}">`).join('')}</div>
-   <div class="row" style="margin-top:10px"><select id="pvEx" aria-label="Load an example"><option value="">Load an example team…</option>${ex.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button id="pvClear">Clear</button><span class="sp"></span><span class="tag">Unknown sets use a bulky placeholder spread</span></div>
+  <div class="lead-in"><h2>Team preview advisor</h2><p class="lede">Type or paste their six. Each pick re-scores Cybertron's four leads with his rules plus live damage calcs, and shows who answers what.</p></div>
+  <div class="panel pvp">
+   <div class="row"><h3>Their team</h3><span class="sp"></span>
+     <button id="pvPasteBtn" aria-expanded="false">Paste a team</button>
+     <select id="pvEx" aria-label="Load an example"><option value="">Load an example…</option>${ex.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
+     <button id="pvClear">Clear</button></div>
+   <div id="pvPaste" hidden><textarea id="pvTxt" rows="4" placeholder="Pokémon names separated by commas or new lines, or a full Showdown / Pokepaste export"></textarea><div class="row"><button id="pvFill" class="pri">Fill the slots</button><span class="desc">Tip: pasting a list straight into any slot works too.</span></div></div>
+   <div class="opp">${PV.map(tile).join('')}</div>
   </div>
-  <datalist id="pvlist">${[...new Set([...USAGE.map(u => u[0]), ...Object.keys(DEX)])].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
   <div id="pvOut"></div>`;
-  $$('[data-p]', view).forEach(i => i.addEventListener('change', () => { PV[+i.dataset.p] = i.value.trim(); store.set('pv', PV); renderPvOut(); }));
-  $('#pvEx').onchange = e => {
-    const v = e.target.value; if (!v) return;
-    const list = v[0] === 'g' ? GAMES.find(g => 'g' + g.n === v).opp : TOP_TEAMS[+v.slice(1)][2].split(', ');
-    PV = [...list, '', '', '', '', '', ''].slice(0, 6); store.set('pv', PV); renderPreview();
-  };
-  $('#pvClear').onclick = () => { PV = ['', '', '', '', '', '']; store.set('pv', PV); renderPreview(); };
+  const taken = () => new Set(PV.filter(Boolean).map(n => (oppSet(n) || {}).species));
+  $$('[data-p]', view).forEach(inp => {
+    const i = +inp.dataset.p;
+    acSpecies(inp, name => {
+      PV[i] = name; store.set('pv', PV);
+      const next = PV.findIndex((v, j) => !v && j > i), wrap = PV.findIndex(v => !v);
+      renderPreview(next >= 0 ? next : wrap);
+    }, { exclude: taken, allowEmpty: true,
+      onPaste: (e, el) => { const t = (e.clipboardData || window.clipboardData).getData('text'); if (/[,\n;/]/.test(t)) { e.preventDefault(); const list = Search.parseTeam(t); if (list.length) { fillFrom(i, list); toast(`Filled ${list.length} Pokémon`); renderPreview(); } } } });
+  });
+  $$('[data-x]', view).forEach(b => b.onclick = () => { PV[+b.dataset.x] = ''; store.set('pv', PV); renderPreview(+b.dataset.x); });
+  $('#pvPasteBtn').onclick = e => { const p = $('#pvPaste'); p.hidden = !p.hidden; e.target.setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) $('#pvTxt').focus(); };
+  $('#pvFill').onclick = () => { const list = Search.parseTeam($('#pvTxt').value); if (!list.length) { toast('No Pokémon recognised'); return; } PV = ['', '', '', '', '', '']; fillFrom(0, list); toast(`Filled ${list.length} Pokémon`); renderPreview(); };
+  $('#pvEx').onchange = e => { const v = e.target.value; if (!v) return; const list = v[0] === 'g' ? GAMES.find(g => 'g' + g.n === v).opp : TOP_TEAMS[+v.slice(1)][2].split(', '); PV = [...list, '', '', '', '', '', ''].slice(0, 6); store.set('pv', PV); renderPreview(); };
+  $('#pvClear').onclick = () => { PV = ['', '', '', '', '', '']; store.set('pv', PV); renderPreview(0); };
   renderPvOut();
+  if (focusSlot !== undefined && focusSlot >= 0) $(`[data-p="${focusSlot}"]`)?.focus();
 }
 function renderPvOut() {
   const out = $('#pvOut'), names = PV.filter(Boolean);
-  if (!names.length) { out.innerHTML = '<div class="empty" style="margin-top:14px">Enter at least one opposing Pokémon.</div>'; return; }
-  const bad = names.filter(n => !oppSet(n));
+  if (!names.length) { out.innerHTML = '<div class="empty" style="margin-top:14px">Add at least one opposing Pokémon. Try typing “zard”, “drago”, “m froslass”.</div>'; return; }
   const A = analyse(names), top = A.res[0], max = Math.max(...A.res.map(r => r.sc)), min = Math.min(...A.res.map(r => r.sc));
   const nm = id => disp(teamMon(teamById(id), true).species);
+  const tsp = id => teamMon(teamById(id), true).species;
   out.innerHTML = `
-  ${bad.length ? `<p class="desc">Not recognised: ${esc(bad.join(', '))}</p>` : ''}
-  <section><h3>What stands out</h3><div class="flags" style="margin-top:8px">${A.flags.map(([c, t]) => `<span class="tag ${c}">${esc(t)}</span>`).join('')}</div></section>
-  <section><h2>Bring ${top.ids.map(nm).join(', ')}</h2>
-   <p class="lede">Lead ${top.lead.map(nm).join(' + ')} — combination ${top.c.id}, “${esc(top.c.name)}”. ${esc(top.c.plan)}</p>
-   <div class="grid2">${A.res.map((r, i) => `<div class="combo ${i === 0 ? 'top' : ''}"><div class="row"><strong>${r.c.id}. ${esc(r.c.name)}</strong><span class="sp"></span><span class="sc num">${r.sc.toFixed(1)}</span></div>
+  <section class="panel pick">
+   <div class="row"><h2>Bring ${top.ids.map(nm).join(', ')}</h2></div>
+   <div class="ours">${team.map(s => { const lead = top.lead.includes(s.id), inP = top.ids.includes(s.id); return `<div class="tile mine ${inP ? 'in' : 'out'} ${lead ? 'lead' : ''}">${spr(teamMon(s, true).species, 72)}<b>${esc(disp(teamMon(s, true).species))}</b><span class="tag ${lead ? 'ok' : ''}">${lead ? 'Lead' : inP ? 'Back' : 'Bench'}</span></div>`; }).join('')}</div>
+   <p class="lede" style="margin-top:12px">Combination ${top.c.id}, “${esc(top.c.name)}”. ${esc(top.c.plan)}</p>
+   <div class="flags">${A.flags.map(([c, t]) => `<span class="tag ${c}">${esc(t)}</span>`).join('')}</div>
+  </section>
+  <section><h3>All four leads, scored</h3><div class="grid2" style="margin-top:10px">${A.res.map((r, i) => `<div class="combo ${i === 0 ? 'top' : ''}"><div class="row"><strong>${r.c.id}. ${esc(r.c.name)}</strong><span class="sp"></span><span class="sc num">${r.sc.toFixed(1)}</span></div>
      <div class="meter"><i style="width:${max === min ? 100 : ((r.sc - min) / (max - min) * 100).toFixed(0)}%"></i></div>
-     <div class="row" style="margin-top:8px;gap:6px">${r.lead.map(id => pill(teamMon(teamById(id), true).species, 'ours')).join('')}<span class="tag">lead</span>${r.ids.filter(id => !r.lead.includes(id)).map(id => pill(teamMon(teamById(id), true).species)).join('')}<span class="tag">back</span></div>
+     <div class="sprow">${r.lead.map(id => spr(tsp(id), 56)).join('')}<span class="vs">+</span>${r.ids.filter(id => !r.lead.includes(id)).map(id => spr(tsp(id), 44)).join('')}</div>
      <ul>${r.why.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>`).join('')}</div>
-   <p class="desc">Score = his lead rules + how hard your four hit their six minus how hard they hit you (best move each, no field). A guide, not an oracle: ${esc(COMBO_TIP)}</p></section>
-  <section><h3>Who answers what</h3><div class="scroll"><table class="stack"><thead><tr><th>Their Pokémon</th><th class="r">Speed</th><th>Your best answer</th><th>Their biggest hit on you</th></tr></thead><tbody>
+   <p class="desc">Score = his lead rules + how hard your four hit their six minus how hard they hit you. Checked against his 11 games: it matches 36 of his 44 picks. ${esc(COMBO_TIP)}</p></section>
+  <section><h3>Who answers what</h3><div class="scroll panel" style="margin-top:8px;padding:6px"><table class="stack"><thead><tr><th>Their Pokémon</th><th class="r">Speed</th><th>Your best answer</th><th>Their biggest hit on you</th></tr></thead><tbody>
    ${A.table.map(r => `<tr><td>${pill(r.s.species)}${r.s.generic ? ' <span class="tag">set unknown</span>' : ''}</td><td class="r num">${r.spe}</td>
-    <td>${r.ans ? `${esc(disp(r.ans.A.species))} ${esc(r.ans.move)}: ${pct(r.ans)} <span class="tag ${/OHKO/.test(r.ans.ko) ? 'ok' : ''}">${esc(r.ans.ko)}</span>` : '—'}</td>
-    <td>${r.dang ? `${esc(r.dang.move)} → ${esc(disp(r.dang.D.species))}: ${pct(r.dang)} <span class="tag ${/OHKO/.test(r.dang.ko) ? 'hot' : ''}">${esc(r.dang.ko)}</span>` : '—'}</td></tr>`).join('')}
+    <td>${r.ans ? `<span class="mon">${spr(r.ans.A.species, 30, { align: 'center' })}${esc(r.ans.move)}: <b class="num">${pct(r.ans)}</b></span> ${koTag(r.ans.ko, true)}` : '—'}</td>
+    <td>${r.dang ? `<span class="mon">${esc(r.dang.move)} → ${spr(r.dang.D.species, 30, { align: 'center' })}<b class="num">${pct(r.dang)}</b></span> ${koTag(r.dang.ko, false)}` : '—'}</td></tr>`).join('')}
   </tbody></table></div></section>
-  ${A.similar.length ? `<section><h3>Similar teams in his 11 games</h3><ul class="clean">${A.similar.map(x => `<li>Game ${x.g.n} (${esc(x.g.label)}, ${x.n} of 6 shared): he brought ${x.g.picks.map(nm).join(', ')} <span class="tag ${x.g.picks.filter(p => top.ids.includes(p)).length === 4 ? 'ok' : ''}">advisor matches ${x.g.picks.filter(p => top.ids.includes(p)).length}/4</span></li>`).join('')}</ul></section>` : ''}`;
+  ${A.similar.length ? `<section><h3>Similar teams in his 11 games</h3><ul class="clean">${A.similar.map(x => { const hit = x.g.picks.filter(p => top.ids.includes(p)).length; return `<li class="sim">Game ${x.g.n} (${esc(x.g.label)}, ${x.n} of 6 shared): he brought <span class="sprow inline">${x.g.picks.map(id => spr(tsp(id), 34, { align: 'center' })).join('')}</span> <span class="tag ${hit === 4 ? 'ok' : ''}">advisor matches ${hit}/4</span></li>`; }).join('')}</ul></section>` : ''}`;
 }
 
 /* =========================================================
@@ -563,45 +622,44 @@ function renderPvOut() {
    ========================================================= */
 function bringCounts() { const c = {}; GAMES.forEach(g => g.picks.forEach(p => c[p] = (c[p] || 0) + 1)); return c; }
 function renderPlan() {
-  const nm = id => id.split('|').map(x => x === '+1' ? 'any 1' : disp(teamMon(teamById(x), true).species)).join(' / ');
+  const ids = x => x.split('|').filter(y => y !== '+1');
   const counts = bringCounts();
   view.innerHTML = `
-  <h2>Game plan</h2>
-  <p class="lede">Cybertron's four common leads and his warnings, in plain words. The team-preview tab applies these rules for you.</p>
-  <div class="grid2">${COMBOS.map(c => `<div class="combo"><div class="row"><span class="sc num">${c.id}</span><strong style="font-size:19px">${esc(c.name)}</strong></div>
-    <div class="row" style="margin:8px 0;gap:6px">${c.lead.map(id => `<span class="pill ours">${esc(nm(id))}</span>`).join('')}<span class="tag">lead</span>${c.back.map(id => `<span class="pill">${esc(nm(id))}</span>`).join('')}<span class="tag">back</span></div>
+  <div class="lead-in"><h2>Game plan</h2><p class="lede">Cybertron's four common leads and his warnings, in plain words. The team-preview tab applies these rules for you.</p></div>
+  <div class="grid2">${COMBOS.map(c => `<div class="combo plan"><div class="row"><span class="sc num">${c.id}</span><strong style="font-size:20px">${esc(c.name)}</strong></div>
+    <div class="sprow">${c.lead.map(x => ids(x).map(id => spr(teamMon(teamById(id), true).species, 64)).join('<span class="or">or</span>')).join('')}<span class="vs">then</span>${c.back.map(x => ids(x).length ? ids(x).map(id => spr(teamMon(teamById(id), true).species, 46)).join('<span class="or">/</span>') : '<span class="tag">any 1</span>').join('')}</div>
     <p style="margin:0">${esc(c.plan)}</p></div>`).join('')}</div>
-  <p class="desc"><strong>${esc(COMBO_TIP)}</strong></p>
+  <p class="callout">${esc(COMBO_TIP)}</p>
   <section class="grid2">
    <div class="panel"><h3>Heatran struggles against</h3><ul class="clean">${WATCHOUTS.heatranStruggles.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
     <h3 style="margin-top:14px">Other watchouts</h3><ul class="clean">${WATCHOUTS.other.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
-   <div class="panel"><h3>Individual weaknesses</h3><ul class="clean">${team.map(s => `<li><strong>${esc(disp(s.species))}:</strong> ${esc((ROLES[s.id]?.notes || []).slice(-1)[0]?.replace(/^Watch out: /, '') || '')}</li>`).join('')}</ul></div>
+   <div class="panel"><h3>Individual weaknesses</h3><ul class="hits">${team.map(s => `<li class="hit">${spr(teamMon(s, true).species, 40, { align: 'center' })}<span><strong>${esc(disp(s.species))}:</strong> ${esc((ROLES[s.id]?.notes || []).slice(-1)[0]?.replace(/^Watch out: /, '') || '')}</span></li>`).join('')}</ul></div>
   </section>
   <section class="grid2">
    <div class="panel"><h3>First impressions of Mega Heatran</h3><ul class="clean">${WATCHOUTS.impressions.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
    <div class="panel"><h3>How often he brought each one</h3><p class="desc">Out of his 11 games in the video.</p>
-    ${team.map(s => { const n = counts[s.id] || 0; return `<div style="margin:8px 0"><div class="row"><span>${esc(disp(s.species))}</span><span class="sp"></span><span class="num">${n}/11</span></div><div class="ubar"><i style="width:${(n / 11 * 100).toFixed(0)}%"></i></div></div>`; }).join('')}</div>
+    ${team.map(s => { const n = counts[s.id] || 0; return `<div class="brow">${spr(teamMon(s, true).species, 40, { align: 'center' })}<div class="grow"><div class="row"><span>${esc(disp(s.species))}</span><span class="sp"></span><span class="num">${n}/11</span></div><div class="ubar"><i style="width:${(n / 11 * 100).toFixed(0)}%"></i></div></div></div>`; }).join('')}</div>
   </section>`;
 }
 
 /* =========================================================
    META
    ========================================================= */
+const spriteList = str => str.split(', ').map(n => { const sp = Search.bestSpecies(n) || n; return spr((oppSet(sp) || { species: sp }).species, 40, { align: 'center' }); }).join('');
 function renderMeta() {
   const topU = USAGE[0][1];
   view.innerHTML = `
-  <h2>Reg M-D meta, two days in</h2>
-  <p class="lede">${esc(REG.dates)} · ${esc(REG.season)}. Pikalytics tournament data, read ${META_DATE}. Rillaboom + Heatran is already the most common pair (25.6% of teams). Click a row to calc it against Mega Heatran.</p>
+  <div class="lead-in"><h2>Reg M-D meta, two days in</h2><p class="lede">${esc(REG.dates)} · ${esc(REG.season)}. Pikalytics tournament data, read ${META_DATE}. Rillaboom + Heatran is already the most common pair (25.6% of teams). Click a row to calc it against Mega Heatran.</p></div>
   <div class="grid2">
-   <div class="panel"><h3>Most common pairs</h3>${CORES.two.map(([c, p]) => `<div style="margin:8px 0"><div class="row"><span>${esc(c)}</span><span class="sp"></span><span class="num">${p}%</span></div><div class="ubar"><i style="width:${p / 30 * 100}%"></i></div></div>`).join('')}</div>
-   <div class="panel"><h3>Most common fours</h3>${CORES.four.map(([c, p]) => `<div style="margin:8px 0"><div class="row"><span>${esc(c)}</span><span class="sp"></span><span class="num">${p}%</span></div><div class="ubar"><i style="width:${p / 10 * 100}%"></i></div></div>`).join('')}</div>
+   <div class="panel"><h3>Most common pairs</h3>${CORES.two.map(([c, p]) => `<div class="brow"><span class="sprow inline">${spriteList(c.replace(' + ', ', '))}</span><div class="grow"><div class="row"><span>${esc(c)}</span><span class="sp"></span><span class="num">${p}%</span></div><div class="ubar"><i style="width:${p / 30 * 100}%"></i></div></div></div>`).join('')}</div>
+   <div class="panel"><h3>Most common fours</h3>${CORES.four.map(([c, p]) => `<div class="brow col"><div class="row"><span class="sprow inline">${spriteList(c)}</span><span class="sp"></span><span class="num">${p}%</span></div><div class="ubar"><i style="width:${p / 10 * 100}%"></i></div></div>`).join('')}</div>
   </div>
-  <section><h3>Top 50 by usage</h3><div class="scroll panel" style="margin-top:8px;padding:6px"><table class="stack"><thead><tr><th class="r">#</th><th>Pokémon</th><th class="r">Usage</th><th class="r">Win</th><th>Top moves</th><th>Items</th><th>Partners</th></tr></thead><tbody>
+  <section><h3>Top 50 by usage</h3><div class="scroll panel" style="margin-top:8px;padding:6px"><table class="stack meta"><thead><tr><th class="r">#</th><th>Pokémon</th><th class="r">Usage</th><th class="r">Win</th><th>Top moves</th><th>Items</th><th>Partners</th></tr></thead><tbody>
    ${USAGE.map(([n, u, w], i) => { const [mv, it, tm] = (USAGE_DETAIL[n] || '||').split('|'); const k = SPECIES_TO_THREAT[n];
-     return `<tr ${k ? `data-k="${k}" style="cursor:pointer"` : ''}><td class="r num">${i + 1}</td><td>${pill(k ? THREATS[k].species : n)}</td><td class="r num">${u.toFixed(1)}%<div class="ubar"><i style="width:${(u / topU * 100).toFixed(0)}%"></i></div></td><td class="r num">${w.toFixed(1)}%</td><td style="font-size:14px">${esc(mv)}</td><td style="font-size:14px">${esc(it)}</td><td style="font-size:14px">${esc(tm)}</td></tr>`; }).join('')}
+     return `<tr ${k ? `data-k="${k}" class="click"` : ''}><td class="r num">${i + 1}</td><td>${pill(k ? THREATS[k].species : n)}</td><td class="r num">${u.toFixed(1)}%<div class="ubar"><i style="width:${(u / topU * 100).toFixed(0)}%"></i></div></td><td class="r num">${w.toFixed(1)}%</td><td class="sm">${esc(mv)}</td><td class="sm">${esc(it)}</td><td><span class="sprow inline">${spriteList(tm || '')}</span></td></tr>`; }).join('')}
   </tbody></table></div></section>
   <section class="grid2">
-   <div class="panel"><h3>Recent winning teams</h3><ul class="clean">${TOP_TEAMS.map(([a, r, t]) => `<li><strong>${esc(a)}</strong> ${esc(r)}: ${esc(t.split(', ').map(disp).join(', '))}</li>`).join('')}</ul></div>
+   <div class="panel"><h3>Recent winning teams</h3>${TOP_TEAMS.map(([a, r, t]) => `<div class="brow col"><div class="row"><strong>${esc(a)}</strong><span class="tag">${esc(r)}</span></div><span class="sprow inline">${spriteList(t)}</span></div>`).join('')}</div>
    <div class="panel"><h3>New in Reg M-D</h3><p style="margin:6px 0 0">${esc(NEW_IN_MD)}</p></div>
   </section>`;
   $$('tr[data-k]', view).forEach(tr => tr.onclick = () => openCalc(teamMon(teamById('heatran'), true), threatMon(tr.dataset.k), 't1m', 'm:' + tr.dataset.k, 'Heat Wave'));
@@ -612,16 +670,16 @@ function renderMeta() {
    ========================================================= */
 function renderGames() {
   view.innerHTML = `
-  <h2>His 11 games</h2>
-  <p class="lede">What he brought into each team in the video (from the summary you pasted — it calls Latias “Latios”; his sheet runs Latias). No results were listed, so none are shown. Load any game into the advisor to compare its pick with his.</p>
-  <div class="grid2">${GAMES.map(g => `<div class="panel"><div class="row"><strong style="font-size:19px">Game ${g.n}</strong><span class="tag">${esc(g.label)}</span><span class="sp"></span><span class="tag">at ${esc(g.t)}</span></div>
-    <p class="desc" style="margin:10px 0 4px">Their team</p><div class="row" style="gap:6px">${g.opp.map(o => pill((oppSet(o) || { species: o }).species)).join('')}</div>
-    <p class="desc" style="margin:10px 0 4px">He brought</p><div class="row" style="gap:6px">${g.picks.map(id => pill(teamMon(teamById(id), true).species, 'ours')).join('')}</div>
+  <div class="lead-in"><h2>His 11 games</h2><p class="lede">What he brought into each team in the video (from the summary you pasted — it calls Latias “Latios”; his sheet runs Latias). No results were listed, so none are shown.</p></div>
+  <div class="grid2">${GAMES.map(g => `<div class="panel game"><div class="row"><strong style="font-size:20px">Game ${g.n}</strong><span class="tag">${esc(g.label)}</span><span class="sp"></span><span class="tag">at ${esc(g.t)}</span></div>
+    <p class="desc" style="margin:10px 0 4px">Their team</p><div class="sprow">${g.opp.map(o => spr((oppSet(o) || { species: o }).species, 52)).join('')}</div>
+    <p class="desc" style="margin:10px 0 4px">He brought</p><div class="sprow mine">${g.picks.map(id => spr(teamMon(teamById(id), true).species, 52)).join('')}</div>
     ${g.flag ? `<p class="desc">${esc(g.flag)}</p>` : ''}
-    <button data-g="${g.n}" style="margin-top:10px">Run this team through the advisor</button></div>`).join('')}</div>`;
+    <button data-g="${g.n}" style="margin-top:10px">Run through the advisor</button></div>`).join('')}</div>`;
   $$('[data-g]', view).forEach(b => b.onclick = () => { PV = [...GAMES.find(g => g.n === +b.dataset.g).opp, '', '', '', '', '', ''].slice(0, 6); store.set('pv', PV); location.hash = '#preview'; });
 }
 
+strip();
 if (!location.hash) { const t = store.get('tab', 'team'); if (t !== 'team' && VIEWS[t]) location.hash = '#' + t; }
 route();
 }
