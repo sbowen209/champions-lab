@@ -179,7 +179,7 @@ const AC = (() => {
   }
   function open(c, q) {
     cur = c; items = c.o.source(q).slice(0, c.o.max || 12); active = 0;
-    box.hidden = false; c.el.setAttribute('aria-expanded', 'true'); place(); render();
+    box.hidden = false; c.el.setAttribute('aria-expanded', 'true'); place(); if (cur) render();
   }
   function close() { if (cur) cur.el.setAttribute('aria-expanded', 'false'); box.hidden = true; cur = null; }
   function pick(i) { const c = cur, it = items[i]; if (!c || !it) return; c.el.value = it.value; c.last = it.value; close(); c.o.onPick(it, c.el); }

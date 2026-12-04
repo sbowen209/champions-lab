@@ -217,13 +217,13 @@ const GAMES = [
 
 // Team-preview detection lists
 const DETECT = {
-  sun:['Charizard','Charizard-Mega-Y','Camerupt-Mega','Meganium-Mega'], rain:['Pelipper','Politoed'], sand:['Tyranitar','Tyranitar-Mega','Hippowdon'],
+  sun:['Charizard','Charizard-Mega-Y','Camerupt-Mega','Meganium-Mega','Torkoal'], rain:['Pelipper','Politoed'], sand:['Tyranitar','Tyranitar-Mega','Hippowdon'],
   snow:['Froslass','Froslass-Mega','Ninetales-Alola','Abomasnow','Abomasnow-Mega'],
   trickRoom:['Farigiraf','Indeedee-F','Sinistcha','Armarouge','Hatterene','Camerupt-Mega'],
   tailwind:['Whimsicott','Talonflame','Pelipper','Salamence','Latios','Latias','Staraptor','Dragonite','Flamigo','Aerodactyl'],
   redirect:['Indeedee-F','Sinistcha','Amoonguss','Togekiss'],
   priorityBlock:['Farigiraf','Tsareena'], psychicTerrain:['Indeedee-F','Indeedee'],
-  intimidate:['Incineroar','Salamence','Staraptor','Arcanine-Hisui','Arcanine','Gyarados','Scrafty-Mega','Krookodile','Luxray','Wyrdeer','Manectric-Mega','Overqwil'],
+  intimidate:['Incineroar','Salamence','Staraptor','Arcanine-Hisui','Arcanine','Gyarados','Scrafty-Mega','Krookodile','Luxray','Wyrdeer','Manectric-Mega','Overqwil','Arbok','Mawile','Qwilfish','Squawkabilly'],
   wideGuard:['Pelipper','Armarouge','Flamigo','Toxapex'],
   dondozo:['Dondozo']
 };

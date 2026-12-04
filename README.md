@@ -46,7 +46,7 @@ Every Pokémon, move and item box is a fuzzy autocomplete:
 
 ```
 index.html          layout + styles
-assets/sprites.webp 321 trimmed pixel sprites in one lossless sheet (≈515 KB)
+assets/sprites.webp 377 trimmed pixel sprites in one lossless sheet (≈553 KB)
 js/sprites.js       sprite sheet coordinates
 js/data.js          roster (314 forms), moves, type chart, items
 js/meta.js          team, meta sets, usage, game log, game plan

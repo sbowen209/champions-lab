@@ -281,7 +281,7 @@ function loadSpecies(side, name) {
 function quickPicks(side) {
   const P = CS['preset' + side.toUpperCase()] || '', cur = CS[side].species;
   const mine = team.map((s, i) => { const sp = teamMon(s, true).species; return `<button class="sprb" data-qp="t${i}" aria-pressed="${P.startsWith('t' + i)}" aria-label="Load your ${esc(disp(sp))}" title="Your ${esc(disp(sp))}">${spr(sp, 36, { align: 'center' })}</button>`; }).join('');
-  const theirs = PV.map((n, i) => { const m = n ? pvMon(i) : null; return m ? `<button class="sprb" data-qp="p${i}" aria-pressed="${!P.startsWith('t') && m.species === cur}" aria-label="Load their ${esc(disp(m.species))}" title="Their ${esc(disp(m.species))}${m.generic ? ' (set unknown)' : ''}">${spr(m.species, 36, { align: 'center' })}</button>` : ''; }).join('');
+  const theirs = PV.map((n, i) => { const m = n ? pvMon(i) : null; return m ? `<button class="sprb" data-qp="p${i}" aria-pressed="${!P.startsWith('t') && m.species === cur}" aria-label="Load their ${esc(disp(m.species))}" title="Their ${esc(disp(m.species))}${m.guess ? ' (guessed set)' : ''}">${spr(m.species, 36, { align: 'center' })}</button>` : ''; }).join('');
   return `<div class="qps"><div class="qp"><span class="qpl">Your team</span><div class="qprow">${mine}</div></div>
     <div class="qp"><span class="qpl">Their team</span><div class="qprow">${theirs || '<a class="desc" href="#preview">Enter it in Team preview first</a>'}</div></div></div>`;
 }
@@ -402,7 +402,7 @@ function renderCalc() {
     $$('[data-qp]', p).forEach(b => b.onclick = () => {
       const v = b.dataset.qp, i = +v.slice(1);
       if (v[0] === 't') { CS[side] = teamMon(team[i], true); CS[P] = 't' + i + (team[i].mega ? 'm' : ''); toast(`Loaded your ${disp(CS[side].species)}`); }
-      else { const m = pvMon(i); if (!m) return; CS[side] = m; CS[P] = pvPreset(m); toast(`Loaded their ${disp(m.species)}${m.generic ? ' (set unknown)' : ''}`); }
+      else { const m = pvMon(i); if (!m) return; CS[side] = m; CS[P] = pvPreset(m); toast(`Loaded their ${disp(m.species)}${m.guess ? ' (guessed set)' : ''}`); }
       if (side === 'a') CS.sel = 0; saveCalc(); renderCalc();
     });
     acItem($('[data-ac="item"]', p), () => CS[side].species, v => { CS[side].item = v; CS[P] = ''; refreshCalc(); });
@@ -488,8 +488,23 @@ function oppSet(name) {
   const n = (name || '').trim(); if (!n) return null;
   const k = SPECIES_TO_THREAT[n] || SPECIES_TO_THREAT[baseName(n)];
   if (k) return threatMon(k);
-  if (DEX[n]) return { species: n, item: '(none)', ability: (ABIL[n] || [''])[0], nature: 'Hardy', sp: [32, 0, 17, 0, 17, 0], moves: [], boosts: {}, hpPct: 100, generic: true };
+  if (DEX[n]) return guessSet(n);
   const b = Search.bestSpecies(n); return b ? oppSet(b) : null;
+}
+// Off-meta species (no meta set): its Pikalytics moves if it has any, otherwise one strong STAB move per type,
+// with an offensive spread (fast ones max Speed, slow ones max HP). Shown as "guessed set" everywhere.
+const GUESS_STAB = {
+  P: { Normal: 'Double-Edge', Fire: 'Flare Blitz', Water: 'Liquidation', Electric: 'Wild Charge', Grass: 'Wood Hammer', Ice: 'Icicle Crash', Fighting: 'Close Combat', Poison: 'Poison Jab', Ground: 'High Horsepower', Flying: 'Brave Bird', Psychic: 'Zen Headbutt', Bug: 'U-turn', Rock: 'Rock Slide', Ghost: 'Shadow Claw', Dragon: 'Dragon Claw', Dark: 'Crunch', Steel: 'Iron Head', Fairy: 'Play Rough' },
+  S: { Normal: 'Hyper Voice', Fire: 'Heat Wave', Water: 'Hydro Pump', Electric: 'Thunderbolt', Grass: 'Energy Ball', Ice: 'Ice Beam', Fighting: 'Focus Blast', Poison: 'Sludge Bomb', Ground: 'Earth Power', Flying: 'Air Slash', Psychic: 'Psychic', Bug: 'Bug Buzz', Rock: 'Power Gem', Ghost: 'Shadow Ball', Dragon: 'Draco Meteor', Dark: 'Dark Pulse', Steel: 'Flash Cannon', Fairy: 'Dazzling Gleam' }
+};
+function guessSet(name) {
+  const sp = name === 'Palafin' ? 'Palafin-Hero' : name, bs = DEX[sp].bs, ab = (ABIL[sp] || [''])[0], fast = bs[5] >= 70;
+  const ph = bs[1] * (['Huge Power', 'Pure Power'].includes(ab) ? 2 : 1) > bs[3]; // ties go special (Torkoal, Klefki)
+  const known = [...Search.knownMoves(sp).keys()].filter(m => MOVES[m] && MOVES[m].cat !== 'St').slice(0, 3);
+  const moves = known.length ? known : DEX[sp].types.map(t => GUESS_STAB[ph ? 'P' : 'S'][t]).filter(m => MOVES[m]);
+  const sps = [fast ? 2 : 32, 0, 0, 0, fast ? 0 : 2, fast ? 32 : 0]; sps[ph ? 1 : 3] = 32;
+  return { species: sp, item: [...Search.commonItems(sp).keys()][0] || '(none)', ability: ab, nature: fast ? (ph ? 'Jolly' : 'Timid') : (ph ? 'Adamant' : 'Modest'),
+    sp: sps, moves: [...new Set([...moves, 'Protect'])], boosts: {}, hpPct: 100, status: '', guess: true };
 }
 function analyse(names) {
   const sets = names.map(oppSet).filter(Boolean);
@@ -526,7 +541,7 @@ function analyse(names) {
     const ours = ids.map(id => teamMon(teamById(id), true)); let off = 0, def = 0;
     for (const s of sets) {
       off += Math.min(1, Math.max(...ours.map(o => { const r = Calc.best(o, s, F); return r && !r.immune ? r.maxPct : 0; })) / 100);
-      if (!s.generic) def += ours.reduce((a, o) => { const r = Calc.best(s, o, F); return a + Math.min(1, r ? r.maxPct / 100 : 0); }, 0) / ours.length;
+      def += ours.reduce((a, o) => { const r = Calc.best(s, o, F); return a + Math.min(1, r ? r.maxPct / 100 : 0); }, 0) / ours.length;
     }
     const n = Math.max(1, sets.length); return 10 * off / n - 3 * def / n;
   };
@@ -564,10 +579,11 @@ function analyse(names) {
   const ours = team.map(t => teamMon(t, true));
   const table = sets.map(s => ({ s, spe: Calc.speedOf(s),
     ans: ours.map(o => Calc.best(o, s, F)).filter(r => r && !r.immune).sort((a, b) => b.maxPct - a.maxPct)[0],
-    dang: s.generic ? null : ours.map(o => Calc.best(s, o, F)).filter(Boolean).sort((a, b) => b.maxPct - a.maxPct)[0] }));
+    dang: ours.map(o => Calc.best(s, o, F)).filter(Boolean).sort((a, b) => b.maxPct - a.maxPct)[0] }));
   const bases = new Set(sets.map(s => baseName(s.species)));
   const similar = GAMES.map(g => ({ g, n: g.opp.filter(o => bases.has(baseName((oppSet(o) || {}).species || o))).length })).filter(x => x.n >= 3).sort((a, b) => b.n - a.n);
-  const wx = sun.length ? { w: 'sun', who: names2(sun) } : rain.length ? { w: 'rain', who: names2(rain) } : sand.length ? { w: 'sand', who: names2(sand) } : { w: 'none', who: '' };
+  const wxs = [['sun', 'Sun', sun], ['rain', 'Rain', rain], ['sand', 'Sand', sand]].filter(x => x[2].length);
+  const wx = wxs.length ? { w: wxs[0][0], who: names2(wxs[0][2]), also: wxs.slice(1).map(x => `${x[1]} (${names2(x[2])})`).join(', ') } : { w: 'none', who: '', also: '' };
   return { sets, flags, res, table, similar, wx };
 }
 function tile(v, i) {
@@ -629,7 +645,7 @@ function renderPvOut() {
      <ul>${r.why.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>`).join('')}</div>
    <p class="desc">Score = his lead rules + how hard your four hit their six minus how hard they hit you. Checked against his 11 games: it matches 36 of his 44 picks. ${esc(COMBO_TIP)}</p></section>
   <section><h3>Who answers what</h3><div class="scroll panel" style="margin-top:8px;padding:6px"><table class="stack"><thead><tr><th>Their Pokémon</th><th class="r">Speed</th><th>Your best answer</th><th>Their biggest hit on you</th></tr></thead><tbody>
-   ${A.table.map(r => `<tr><td>${pill(r.s.species)}${r.s.generic ? ' <span class="tag">set unknown</span>' : ''}</td><td class="r num">${r.spe}</td>
+   ${A.table.map(r => `<tr><td>${pill(r.s.species)}${r.s.guess ? ' <span class="tag">guessed set</span>' : ''}</td><td class="r num">${r.spe}</td>
     <td>${r.ans ? `<span class="mon">${spr(r.ans.A.species, 30, { align: 'center' })}${esc(r.ans.move)}: <b class="num">${pct(r.ans)}</b></span> ${koTag(r.ans.ko, true)}` : '—'}</td>
     <td>${r.dang ? `<span class="mon">${esc(r.dang.move)} → ${spr(r.dang.D.species, 30, { align: 'center' })}<b class="num">${pct(r.dang)}</b></span> ${koTag(r.dang.ko, false)}` : '—'}</td></tr>`).join('')}
   </tbody></table></div></section>
@@ -653,8 +669,8 @@ function spreadOf(m, k) {
   if (k === 'bulky') return { nature: ph ? 'Careful' : 'Calm', sp: [32, 0, 17, 0, 17, 0] };
   return null;
 }
-const spreadLabel = (m, k) => { const s = spreadOf(m, k) || m; return `${{ est: m.generic ? 'Placeholder' : 'Meta estimate', fast: 'Fast', power: 'Strong', bulky: 'Bulky' }[k]}: ${s.nature} ${spText(s.sp)}`; };
-// The opponent in slot i: its meta set (or the bulky placeholder) with any item/spread tweak saved for that slot.
+const spreadLabel = (m, k) => { const s = spreadOf(m, k) || m; return `${{ est: m.guess ? 'Guess' : 'Meta estimate', fast: 'Fast', power: 'Strong', bulky: 'Bulky' }[k]}: ${s.nature} ${spText(s.sp)}`; };
+// The opponent in slot i: its meta set (or a guessed set) with any item/spread tweak saved for that slot.
 function pvMon(i) {
   const m = oppSet(PV[i]); if (!m) return null;
   const x = PVX[i];
@@ -687,11 +703,11 @@ function renderPvCalc() {
   const mark = c => c.immune ? '' : /Focus Sash/.test(c.ko) ? 'Sash' : /guaranteed OHKO/.test(c.ko) ? 'KO' : /OHKO/.test(c.ko) ? '✱' : '';
   const half = (dir, o, y) => {
     const c = dir === 'they' ? Calc.best(o.m, y.m, Ft) : Calc.best(y.m, o.m, Fw);
-    if (!c) return `<span class="pg-h ${dir} none">—<small>${dir === 'they' && o.m.generic ? 'set unknown' : 'no damage'}</small></span>`;
+    if (!c) return `<span class="pg-h ${dir} none">—<small>no damage</small></span>`;
     const k = mark(c), lbl = `${dir === 'they' ? `Their ${disp(o.m.species)} ${c.move} into your ${disp(y.m.species)}` : `Your ${disp(y.m.species)} ${c.move} into their ${disp(o.m.species)}`}: ${pct(c)}, ${c.ko}`;
     return `<button class="pg-h ${dir}" data-gd="${dir}" data-o="${o.i}" data-m="${y.id}" data-mv="${esc(c.move)}" title="${esc(lbl)}" aria-label="${esc(lbl)}" style="${heat(c.immune ? 0 : c.maxPct, dir)}"><b${c.immune ? ' class="imm"' : ''}>${c.immune ? 'immune' : Math.round(c.maxPct) + '%'}</b><small><span class="pgm">${esc(c.move)}</span>${k ? `<em>${k}</em>` : ''}</small></button>`;
   };
-  const oppBtn = (o, cls, go) => `<button class="${cls}" data-qo="${o.i}"${go ? ' data-go="1"' : ''} aria-pressed="${o.i === PQ.opp}" aria-label="Quick calc their ${name(o.m)}" title="Their ${name(o.m)}${o.m.generic ? ' (set unknown)' : ''}">${spr(o.m.species, 36, { align: 'center' })}${go ? `<span class="num">${o.m.generic ? '?' : spd(o.m)}</span>` : ''}</button>`;
+  const oppBtn = (o, cls, go) => `<button class="${cls}" data-qo="${o.i}"${go ? ' data-go="1"' : ''} aria-pressed="${o.i === PQ.opp}" aria-label="Quick calc their ${name(o.m)}" title="Their ${name(o.m)}${o.m.guess ? ' (guessed set)' : ''}">${spr(o.m.species, 36, { align: 'center' })}${go ? `<span class="num">${spd(o.m)}${o.m.guess ? '?' : ''}</span>` : ''}</button>`;
   const ourBtn = (y, cls, go) => `<button class="${cls}" data-qm="${y.id}"${go ? ' data-go="1"' : ''} aria-pressed="${y.id === PQ.mine}" aria-label="Quick calc your ${name(y.m)}" title="Your ${name(y.m)}">${spr(y.m.species, 36, { align: 'center' })}${go ? `<span class="num">${spd(y.m)}</span>` : ''}</button>`;
   const grid = `<div class="pg"><span class="pg-corner" aria-hidden="true">Speed</span>${ours.map(y => ourBtn(y, 'pg-ch', true)).join('')}
     ${opps.map(o => oppBtn(o, 'pg-rh', true) + ours.map(y => `<div class="pg-cell">${half('they', o, y)}${half('we', o, y)}</div>`).join('')).join('')}</div>`;
@@ -701,12 +717,12 @@ function renderPvCalc() {
   const bw = Calc.best(mine, opp, Fw);
   const sel = (k, list) => `<select data-qf="${k}" aria-label="${k}">${list.map(([v, l]) => `<option value="${v}"${PQ[k] === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   box.innerHTML = `<h3>Calc their team</h3>
-   <p class="desc">Best move each way at the top damage roll, using their meta sets. Spread moves hit two. Click a number to open that exact calc, or a sprite for the quick calc.</p>
+   <p class="desc">Best move each way at the top damage roll, using their meta sets (a guessed set for anything off-meta). Spread moves hit two. Click a number to open that exact calc, or a sprite for the quick calc.</p>
    <div class="fieldbar" style="margin-top:12px">
     <label class="f">Weather${sel('weather', [['auto', pvAuto.w === 'none' ? 'Auto: none' : 'Auto: ' + WXL[pvAuto.w]], ['none', 'None'], ['sun', 'Sun'], ['rain', 'Rain'], ['sand', 'Sand'], ['snow', 'Snow']])}</label>
     <label class="f">Terrain${sel('terrain', [['none', 'None'], ['grassy', 'Grassy'], ['psychic', 'Psychic'], ['electric', 'Electric'], ['misty', 'Misty']])}</label>
     <label class="chk"><input type="checkbox" data-qf="veil" ${PQ.veil ? 'checked' : ''}> Aurora Veil on your side</label>
-    ${pvAuto.w !== 'none' ? `<span class="desc">Auto weather: ${esc(WXL[pvAuto.w])} from ${esc(pvAuto.who)}</span>` : ''}
+    ${pvAuto.w !== 'none' ? `<span class="desc">Auto weather: ${esc(WXL[pvAuto.w])} from ${esc(pvAuto.who)}${pvAuto.also ? `. They can also set ${esc(pvAuto.also)}` : ''}</span>` : ''}
    </div>
    <div class="legend"><span><i style="${heat(60, 'they')};box-shadow:inset 3px 0 0 var(--fire)"></i>Their hit on you</span><span><i style="${heat(60, 'we')};box-shadow:inset 3px 0 0 var(--violet)"></i>Your hit on them</span><span>KO = guaranteed OHKO · ✱ = possible OHKO · Sash = Focus Sash holds</span></div>
    <div class="panel pgwrap">${grid}</div>
@@ -714,18 +730,18 @@ function renderPvCalc() {
     <div class="row"><h3>Quick calc</h3><span class="sp"></span><button class="pri" id="qcFull">Open in full calc</button></div>
     <div class="qpick"><div class="qp"><span class="qpl">Their Pokémon</span><div class="qprow">${opps.map(z => oppBtn(z, 'sprb')).join('')}</div></div>
      <div class="qp"><span class="qpl">Your Pokémon</span><div class="qprow">${ours.map(z => ourBtn(z, 'sprb')).join('')}</div></div></div>
-    <div class="qvs"><div class="qside">${spr(opp.species, 64)}<div><strong>${name(opp)}</strong><br><span class="desc">${esc(opp.ability)}</span>${opp.generic ? ' <span class="tag">set unknown</span>' : ''}${opp.tweaked ? ' <span class="tag hot">edited</span>' : ''}</div></div>
+    <div class="qvs"><div class="qside">${spr(opp.species, 64)}<div><strong>${name(opp)}</strong><br><span class="desc">${esc(opp.ability)}</span>${opp.guess ? ' <span class="tag">guessed set</span>' : ''}${opp.tweaked ? ' <span class="tag hot">edited</span>' : ''}</div></div>
      <span class="vs">vs</span>
      <div class="qside you">${spr(mine.species, 64)}<div><strong>${name(mine)}</strong><br><span class="desc">${esc(mine.ability)}</span></div></div></div>
     <details class="qset"${qtOpen ? ' open' : ''}><summary>Their set: <b>${esc(opp.item === 'Mega Stone' ? 'Mega Stone' : opp.item || '(none)')}</b> · ${esc(opp.nature)} ${esc(spText(opp.sp))}</summary>
      <div class="qtw"><label class="f">Item<input data-qi value="${esc(opp.item || '(none)')}"></label>
       <label class="f">Spread<select data-qsp>${['est', 'fast', 'power', 'bulky'].map(k => `<option value="${k}"${(x.spread || 'est') === k ? ' selected' : ''}>${esc(spreadLabel(base, k))}</option>`).join('')}</select></label>
-      ${opp.tweaked ? `<button data-qreset>Back to the ${base.generic ? 'placeholder' : 'meta set'}</button>` : ''}</div>
-     <p class="desc">Saved for this slot. It changes the grid and the quick calc; the advisor above keeps the ${base.generic ? 'placeholder' : 'meta set'}.</p></details>
-    <div class="spdline q"><span><b class="num">${so}</b> their ${name(opp)}${opp.generic ? ' (guess)' : ''}</span><span>vs <b class="num">${sm}</b> your ${name(mine)}</span><span class="tag ${sm > so ? 'ok' : sm < so ? 'hot' : ''}">${sm > so ? 'You move first' : sm < so ? 'They move first' : 'Speed tie'}</span></div>
+      ${opp.tweaked ? `<button data-qreset>Back to the ${base.guess ? 'guessed set' : 'meta set'}</button>` : ''}</div>
+     <p class="desc">Saved for this slot. It changes the grid and the quick calc; the advisor above keeps the ${base.guess ? 'guessed set' : 'meta set'}.</p></details>
+    <div class="spdline q"><span><b class="num">${so}</b> their ${name(opp)}${opp.guess ? ' (guess)' : ''}</span><span>vs <b class="num">${sm}</b> your ${name(mine)}</span><span class="tag ${sm > so ? 'ok' : sm < so ? 'hot' : ''}">${sm > so ? 'You move first' : sm < so ? 'They move first' : 'Speed tie'}</span></div>
     <p class="desc">Same priority, no Tailwind or Trick Room${w !== 'none' ? `, ${esc(WXL[w])} up` : ''}.</p>
     <div class="grid2 qcols">
-     <div><div class="qh">${spr(opp.species, 30, { align: 'center' })}Their ${name(opp)} hits you</div><div class="mvlist">${(opp.moves || []).length ? moveButtons(opp, mine, 'they', Ft) : '<p class="desc">Set unknown, so there are no moves to calc. Open the full calc to type some in.</p>'}</div></div>
+     <div><div class="qh">${spr(opp.species, 30, { align: 'center' })}Their ${name(opp)} hits you</div><div class="mvlist">${(opp.moves || []).length ? moveButtons(opp, mine, 'they', Ft) : '<p class="desc">No moves to calc. Open the full calc to type some in.</p>'}</div></div>
      <div><div class="qh">${spr(mine.species, 30, { align: 'center' })}Your ${name(mine)} hits them</div><div class="mvlist">${moveButtons(mine, opp, 'we', Fw)}</div></div>
     </div>
    </div>`;

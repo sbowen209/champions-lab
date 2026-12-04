@@ -342,7 +342,63 @@ Glimmora-Mega:rock/poison:83.90.105.150.96.101
 Scovillain-Mega:grass/fire:65.138.85.138.85.75
 Grumpig:psychic:80.45.65.90.110.80
 Seviper:poison:73.100.60.100.60.65
-Kecleon:normal:60.90.70.60.120.40`;
+Kecleon:normal:60.90.70.60.120.40
+Beedrill:bug/poison:65.90.40.45.80.75
+Pidgeot:normal/flying:83.80.75.70.70.101
+Arbok:poison:60.95.69.65.79.80
+Pikachu:electric:35.55.40.50.50.90
+Wigglytuff:normal/fairy:140.70.45.85.50.45
+Persian:normal:65.70.60.65.65.115
+Persian-Alola:dark:65.60.60.75.65.115
+Farfetch'd:normal/flying:52.90.55.58.62.60
+Mr. Mime:psychic/fairy:40.45.65.100.120.90
+Ditto:normal:48.48.48.48.48.48
+Ariados:bug/poison:70.90.70.60.70.40
+Azumarill:water/fairy:100.50.80.60.80.50
+Forretress:bug/steel:75.90.140.60.60.40
+Qwilfish:water/poison:65.95.85.55.55.85
+Skarmory:steel/flying:65.80.140.40.70.70
+Sableye:dark/ghost:50.75.75.65.65.50
+Mawile:steel/fairy:50.85.85.55.55.50
+Mawile-Mega:steel/fairy:50.105.125.55.95.50
+Medicham:fighting/psychic:60.60.75.60.75.80
+Manectric:electric:70.75.60.105.60.105
+Swalot:poison:100.73.83.73.83.55
+Sharpedo:water/dark:70.120.40.95.40.95
+Camerupt:fire/ground:70.100.70.105.75.40
+Torkoal:fire:70.85.140.85.70.20
+Castform:normal:70.70.70.70.70.70
+Banette:ghost:64.115.65.83.63.65
+Chimecho:psychic:75.50.80.95.90.65
+Absol:dark:65.130.60.75.60.75
+Rotom:electric/ghost:50.50.77.95.77.91
+Watchog:normal:60.85.69.60.69.77
+Liepard:dark:64.88.50.88.50.106
+Audino:normal:103.60.86.60.86.50
+Garbodor:poison:80.95.82.60.82.75
+Emolga:electric/flying:55.75.60.75.60.103
+Stunfisk:ground/electric:109.66.84.81.99.32
+Stunfisk-Galar:ground/steel:109.81.99.66.84.32
+Diggersby:normal/ground:85.56.77.50.77.78
+Vivillon:bug/flying:80.52.50.90.50.89
+Furfrou:normal:75.80.60.65.90.102
+Meowstic:psychic:74.48.76.83.81.104
+Aromatisse:fairy:101.72.72.99.89.29
+Dedenne:electric/fairy:67.58.57.81.67.101
+Klefki:steel/fairy:57.80.91.80.87.75
+Trevenant:ghost/grass:85.110.76.65.82.56
+Crabominable:fighting/ice:97.132.77.62.67.43
+Araquanid:water/bug:68.70.92.50.132.42
+Mimikyu:ghost/fairy:55.90.80.50.105.96
+Thievul:dark:70.58.58.87.92.90
+Perrserker:steel:70.110.100.50.60.50
+Falinks:fighting:65.100.100.70.60.75
+Pincurchin:electric:48.101.95.91.85.15
+Morpeko:electric/dark:58.95.58.70.58.97
+Maushold:normal:74.75.70.65.75.111
+Squawkabilly:normal/flying:82.96.51.45.51.92
+Palafin:water:100.70.72.53.62.100
+Palafin-Hero:water:100.160.97.106.87.100`;
 
 const cap = s => s[0].toUpperCase() + s.slice(1);
 const DEX = {};
@@ -416,7 +472,18 @@ const ABIL = {
   'Tatsugiri-Stretchy':['Commander'],'Tatsugiri-Mega':['Special Order'],'Zangoose':['Toxic Boost'],
   'Whimsicott':['Prankster'],'Flamigo':['Scrappy','Costar'],'Garganacl':['Purifying Salt'],'Grafaiai':['Prankster'],
   'Scovillain-Mega':['Spicy Spray'],'Kecleon':['Protean'],'Lycanroc-Dusk':['Tough Claws'],'Conkeldurr':['Guts'],
-  'Machamp':['No Guard'],'Golurk':['Iron Fist'],'Infernape':['Blaze'],'Typhlosion-Hisui':['Blaze'],'Weavile':['Pressure']
+  'Machamp':['No Guard'],'Golurk':['Iron Fist'],'Infernape':['Blaze'],'Typhlosion-Hisui':['Blaze'],'Weavile':['Pressure'],
+  // Added Dec 2026: species in Serebii's Champions list that were missing here
+  'Torkoal':['Drought','White Smoke','Shell Armor'],'Azumarill':['Huge Power','Thick Fat','Sap Sipper'],'Mawile':['Intimidate','Sheer Force'],'Mawile-Mega':['Huge Power'],
+  'Mimikyu':['Disguise'],'Sableye':['Prankster'],'Klefki':['Prankster'],'Palafin':['Zero to Hero'],'Palafin-Hero':['Zero to Hero'],'Maushold':['Technician','Friend Guard'],
+  'Camerupt':['Solid Rock','Anger Point'],'Manectric':['Lightning Rod','Static'],'Medicham':['Pure Power'],'Sharpedo':['Speed Boost','Rough Skin'],'Ditto':['Imposter'],
+  'Castform':['Forecast'],'Absol':['Super Luck','Justified'],'Rotom':['Levitate'],'Stunfisk':['Static'],'Stunfisk-Galar':['Mimicry'],'Pikachu':['Lightning Rod','Static'],
+  'Arbok':['Intimidate'],'Persian':['Technician'],'Persian-Alola':['Fur Coat','Technician'],'Qwilfish':['Intimidate','Swift Swim'],'Skarmory':['Sturdy'],'Forretress':['Sturdy'],
+  'Wigglytuff':['Competitive'],'Liepard':['Prankster'],'Audino':['Regenerator'],'Emolga':['Motor Drive'],'Diggersby':['Huge Power'],'Vivillon':['Compound Eyes'],
+  'Furfrou':['Fur Coat'],'Meowstic':['Prankster'],'Aromatisse':['Aroma Veil'],'Dedenne':['Cheek Pouch'],'Trevenant':['Harvest'],'Crabominable':['Iron Fist'],
+  'Araquanid':['Water Bubble'],'Perrserker':['Tough Claws'],'Falinks':['Defiant'],'Pincurchin':['Electric Surge'],'Morpeko':['Hunger Switch'],'Squawkabilly':['Intimidate'],
+  'Beedrill':['Sniper'],'Pidgeot':['Big Pecks'],"Farfetch'd":['Defiant'],'Mr. Mime':['Filter'],'Ariados':['Sniper'],'Swalot':['Gluttony'],'Banette':['Frisk'],
+  'Chimecho':['Levitate'],'Watchog':['Analytic'],'Garbodor':['Weak Armor'],'Thievul':['Unburden']
 };
 
 // Abilities the calculator understands (others can be picked but do nothing).
