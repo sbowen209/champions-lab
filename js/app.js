@@ -208,14 +208,15 @@ function speedNotes(m, o = {}) {
   return n;
 }
 // Every speed state of one of your Pokémon: before and after Mega, Unburden once its Seed is used, +1 from a Battle Bond KO.
-// mega: 'both' lists both forms (Speed tiers); true / false lists one (Team preview's "Your Mega" switch).
+// mega: 'both' lists both forms (Speed tiers); true / false puts that form first (Team preview's "Your Mega" switch)
+// and the other form as an extra row ("Heatran before Mega" or "Mega Heatran") that its own switch can hide.
 const STATE_HAS = { pre: s => !!s.mega, mega: s => !!s.mega, unburden: s => s.ability === 'Unburden', bond: s => s.ability === 'Battle Bond' };
 const STATE_LABEL = { pre: s => `${disp(s.species)} before Mega`, mega: s => disp(s.mega), unburden: s => `Unburden ${disp(s.species)}`, bond: s => `Battle Bond ${disp(s.species)}` };
 function teamStates(s, mega = 'both') {
   const b = teamMon(s, false), on = k => SPD.show[k] !== false, out = [];
   if (!s.mega) out.push({ m: b, line: '' });
   else if (mega === 'both') { if (on('pre')) out.push({ m: b, line: 'before Mega Evolving' }); if (on('mega')) out.push({ m: teamMon(s, true), line: '' }); }
-  else out.push({ m: teamMon(s, mega), line: '' });
+  else { out.push({ m: teamMon(s, mega), line: '' }); const k = mega ? 'pre' : 'mega'; if (on(k)) out.push({ m: teamMon(s, !mega), line: mega ? 'before Mega Evolving' : '', extra: STATE_LABEL[k](s) }); }
   if (STATE_HAS.unburden(s) && on('unburden')) out.push({ m: b, line: '', unburden: true, extra: STATE_LABEL.unburden(s) });
   if (STATE_HAS.bond(s) && on('bond')) out.push({ m: { ...b, boosts: { ...b.boosts, spe: (b.boosts?.spe || 0) + 1 } }, line: '+1 after a Battle Bond KO', extra: STATE_LABEL.bond(s) });
   return out;
@@ -848,7 +849,7 @@ const pvBurden = m => m.ability === 'Unburden' && SEED_TERRAIN[m.item] === PQ.te
 const pvSpe = (m, side) => Calc.speedOf(m, { weather: pqWeather(), tailwind: side === 'us' ? PQ.twUs : PQ.twThem, unburden: pvBurden(m) });
 const moveFirst = (a, b) => a === b ? 0 : (PQ.tr ? a < b : a > b) ? 1 : -1; // 1: speed a moves before speed b
 // Team preview's speed order: your six (Heatran as the "Your Mega" switch has it) plus the speed states switched on
-// (Unburden Sneasler, Battle Bond Greninja), against their entered Pokémon in their Mega-toggled forms.
+// (Heatran's other form, Unburden Sneasler, Battle Bond Greninja), against their entered Pokémon in their Mega-toggled forms.
 function speedOrderHTML(opps) {
   const w = pqWeather(), oUs = { weather: w, tailwind: PQ.twUs }, oThem = { weather: w, tailwind: PQ.twThem }, us = [];
   team.forEach(s => teamStates(s, PQ.myMega).forEach(st => {
@@ -917,7 +918,7 @@ function renderPvCalc() {
    <div class="panel pgwrap">${grid}</div>
    <section class="tight" id="pvSpd"><div class="row"><h3>Speed order</h3><span class="sp"></span>
      ${tg('twUs', 'Your Tailwind', 'Doubles your side\'s Speed')}${tg('twThem', 'Their Tailwind', 'Doubles their side\'s Speed')}${tg('tr', 'Trick Room', 'Slowest moves first')}</div>
-    ${stateChips(['unburden', 'bond']) ? `<div class="row sorow"><span class="qpl">Extra rows for</span>${stateChips(['unburden', 'bond'])}</div>` : ''}
+    ${stateChips([PQ.myMega ? 'pre' : 'mega', 'unburden', 'bond']) ? `<div class="row sorow"><span class="qpl">Extra rows for</span>${stateChips([PQ.myMega ? 'pre' : 'mega', 'unburden', 'bond'])}</div>` : ''}
     <p class="desc">${PQ.tr ? '<b>Trick Room: slowest moves first.</b>' : 'Fastest first.'} Both teams in move order, with the Megas, weather and terrain above. Priority moves (Fake Out, Water Shuriken, Grassy Glide, Sucker Punch, Prankster Tailwind) skip the order. Their spreads are estimates; change one in the quick calc.</p>
     <div class="panel sopanel">${speedOrderHTML(opps)}</div></section>
    <div class="panel qc" id="pvQ">
