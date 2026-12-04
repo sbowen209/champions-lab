@@ -277,11 +277,20 @@ function loadSpecies(side, name) {
   const known = [...Search.knownMoves(name).keys()]; m.moves = known.length ? known.slice(0, 4) : m.moves;
   CS[P] = '';
 }
+// One-click rows: your six (Mega Heatran as its Mega) and the opponents entered in Team preview.
+function quickPicks(side) {
+  const P = CS['preset' + side.toUpperCase()] || '', cur = CS[side].species;
+  const mine = team.map((s, i) => { const sp = teamMon(s, true).species; return `<button class="sprb" data-qp="t${i}" aria-pressed="${P.startsWith('t' + i)}" aria-label="Load your ${esc(disp(sp))}" title="Your ${esc(disp(sp))}">${spr(sp, 36, { align: 'center' })}</button>`; }).join('');
+  const theirs = PV.map((n, i) => { const m = n ? pvMon(i) : null; return m ? `<button class="sprb" data-qp="p${i}" aria-pressed="${!P.startsWith('t') && m.species === cur}" aria-label="Load their ${esc(disp(m.species))}" title="Their ${esc(disp(m.species))}${m.generic ? ' (set unknown)' : ''}">${spr(m.species, 36, { align: 'center' })}</button>` : ''; }).join('');
+  return `<div class="qps"><div class="qp"><span class="qpl">Your team</span><div class="qprow">${mine}</div></div>
+    <div class="qp"><span class="qpl">Their team</span><div class="qprow">${theirs || '<a class="desc" href="#preview">Enter it in Team preview first</a>'}</div></div></div>`;
+}
 function sidePanel(side) {
   const m = CS[side], st = Calc.statsOf(m) || {}, tot = (m.sp || []).reduce((a, b) => a + b, 0);
   const bo = k => `<select data-k="boost-${k}" aria-label="${STAT_LABEL[k]} boost">${[6,5,4,3,2,1,0,-1,-2,-3,-4,-5,-6].map(n => `<option value="${n}"${(m.boosts?.[k] || 0) === n ? ' selected' : ''}>${n > 0 ? '+' + n : n}</option>`).join('')}</select>`;
   return `<div class="panel side" data-side="${side}">
    <div class="sidehd">${spr(m.species, 64, { align: 'center' })}<div class="grow"><label class="f">${side === 'a' ? 'Attacker' : 'Defender'}<input data-ac="species" value="${esc(disp(m.species))}"></label><div class="tys">${types(m.species)} <span class="tag">Speed ${Calc.speedOf(m)}</span></div></div></div>
+   ${quickPicks(side)}
    <label class="f">Load a set<select data-k="preset">${presetOptions(CS['preset' + side.toUpperCase()])}</select></label>
    <div class="fields">
     <label class="f wide">Nature<select data-k="nature">${natOpts(m.nature)}</select></label>
@@ -323,14 +332,15 @@ function scene(A, D, r) {
     <div class="hpbox ha"><div class="hpn"><b>${esc(disp(A.species))}</b><span>Lv50</span></div><div class="hp"><i class="left" style="width:${aHP}%;background:${hpCol(aHP)}"></i></div><div class="hpt">${Calc.statsOf(A).hp} HP${aHP < 100 ? ' · at ' + aHP + '%' : ''}</div></div>
   </div>`;
 }
-function moveButtons(A, D, dir) {
+// F: optional field (the Team preview quick calc passes its own); without it the calc tab's field and selection apply.
+function moveButtons(A, D, dir, F) {
   return (A.moves || []).filter(Boolean).map((m, j) => {
     const mv = MOVES[m]; if (!mv) return '';
-    const r = Calc.damage(A, D, m, fieldFor(dir));
+    const r = Calc.damage(A, D, m, F || fieldFor(dir));
     const dotc = `<span class="mvdot sm" style="--c:${TYPE_COLORS[mv.type]}">${mv.cat === 'P' ? 'P' : mv.cat === 'S' ? 'S' : '·'}</span>`;
     if (!r) return `<button class="mvb" disabled><span class="mvn">${dotc}${esc(m)}</span><span class="pct">status</span></button>`;
     const j2 = (A.moves || []).indexOf(m);
-    return `<button class="mvb" data-dir="${dir}" data-j="${j2}" aria-pressed="${dir === 'ad' && CS.sel === j2}"><span class="mvn">${dotc}${esc(m)}</span><span class="pct">${pct(r)}</span>${dbar(r)}<span class="ko">${esc(r.ko)}${r.notes.length ? ' · ' + esc(r.notes[0]) : ''}</span></button>`;
+    return `<button class="mvb" data-dir="${dir}" data-j="${j2}"${F ? '' : ` aria-pressed="${dir === 'ad' && CS.sel === j2}"`}><span class="mvn">${dotc}${esc(m)}</span><span class="pct">${pct(r)}</span>${dbar(r)}<span class="ko">${esc(r.ko)}${r.notes.length ? ' · ' + esc(r.notes[0]) : ''}</span></button>`;
   }).join('');
 }
 function resultsHTML() {
@@ -389,6 +399,12 @@ function renderCalc() {
   $$('.side', view).forEach(p => {
     const side = p.dataset.side, P = 'preset' + side.toUpperCase();
     acSpecies($('[data-ac="species"]', p), name => { loadSpecies(side, name); if (side === 'a') CS.sel = 0; renderCalc(); });
+    $$('[data-qp]', p).forEach(b => b.onclick = () => {
+      const v = b.dataset.qp, i = +v.slice(1);
+      if (v[0] === 't') { CS[side] = teamMon(team[i], true); CS[P] = 't' + i + (team[i].mega ? 'm' : ''); toast(`Loaded your ${disp(CS[side].species)}`); }
+      else { const m = pvMon(i); if (!m) return; CS[side] = m; CS[P] = pvPreset(m); toast(`Loaded their ${disp(m.species)}${m.generic ? ' (set unknown)' : ''}`); }
+      if (side === 'a') CS.sel = 0; saveCalc(); renderCalc();
+    });
     acItem($('[data-ac="item"]', p), () => CS[side].species, v => { CS[side].item = v; CS[P] = ''; refreshCalc(); });
     $$('[data-ac="move"]', p).forEach(inp => acMove(inp, () => CS[side].species, v => { const m = CS[side]; m.moves = m.moves || []; m.moves[+inp.dataset.j] = v; CS[P] = ''; refreshCalc(); }));
     const handler = e => {
@@ -551,11 +567,12 @@ function analyse(names) {
     dang: s.generic ? null : ours.map(o => Calc.best(s, o, F)).filter(Boolean).sort((a, b) => b.maxPct - a.maxPct)[0] }));
   const bases = new Set(sets.map(s => baseName(s.species)));
   const similar = GAMES.map(g => ({ g, n: g.opp.filter(o => bases.has(baseName((oppSet(o) || {}).species || o))).length })).filter(x => x.n >= 3).sort((a, b) => b.n - a.n);
-  return { sets, flags, res, table, similar };
+  const wx = sun.length ? { w: 'sun', who: names2(sun) } : rain.length ? { w: 'rain', who: names2(rain) } : sand.length ? { w: 'sand', who: names2(sand) } : { w: 'none', who: '' };
+  return { sets, flags, res, table, similar, wx };
 }
 function tile(v, i) {
   const set = v ? oppSet(v) : null, sp = set ? set.species : null;
-  return `<div class="tile ${sp ? 'filled' : ''}">${sp ? spr(sp, 76) : `<span class="spr ph" style="width:76px;height:76px">${i + 1}</span>`}
+  return `<div class="tile ${sp ? 'filled' : ''}">${sp ? `<button class="tcalc" data-q="${i}" aria-label="Calc ${esc(disp(sp))} against your team" title="Calc against your team">${spr(sp, 76)}<span class="tag">Calc</span></button>` : `<span class="spr ph" style="width:76px;height:76px">${i + 1}</span>`}
     <input data-p="${i}" value="${sp ? esc(disp(sp)) : ''}" placeholder="Pokémon ${i + 1}" aria-label="Opponent ${i + 1}">
     <div class="tys">${sp ? types(sp) : '&nbsp;'}</div>${sp ? `<button class="x" data-x="${i}" aria-label="Clear slot ${i + 1}">×</button>` : ''}</div>`;
 }
@@ -583,11 +600,12 @@ function renderPreview(focusSlot) {
     }, { exclude: taken, allowEmpty: true,
       onPaste: (e, el) => { const t = (e.clipboardData || window.clipboardData).getData('text'); if (/[,\n;/]/.test(t)) { e.preventDefault(); const list = Search.parseTeam(t); if (list.length) { fillFrom(i, list); toast(`Filled ${list.length} Pokémon`); renderPreview(); } } } });
   });
-  $$('[data-x]', view).forEach(b => b.onclick = () => { PV[+b.dataset.x] = ''; store.set('pv', PV); renderPreview(+b.dataset.x); });
+  $$('[data-x]', view).forEach(b => b.onclick = () => { PV[+b.dataset.x] = ''; PVX[+b.dataset.x] = null; store.set('pv', PV); store.set('pvx', PVX); renderPreview(+b.dataset.x); });
+  $$('[data-q]', view).forEach(b => b.onclick = () => { PQ.opp = +b.dataset.q; savePQ(); renderPvCalc(); pvScroll(); });
   $('#pvPasteBtn').onclick = e => { const p = $('#pvPaste'); p.hidden = !p.hidden; e.target.setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) $('#pvTxt').focus(); };
   $('#pvFill').onclick = () => { const list = Search.parseTeam($('#pvTxt').value); if (!list.length) { toast('No Pokémon recognised'); return; } PV = ['', '', '', '', '', '']; fillFrom(0, list); toast(`Filled ${list.length} Pokémon`); renderPreview(); };
   $('#pvEx').onchange = e => { const v = e.target.value; if (!v) return; const list = v[0] === 'g' ? GAMES.find(g => 'g' + g.n === v).opp : TOP_TEAMS[+v.slice(1)][2].split(', '); PV = [...list, '', '', '', '', '', ''].slice(0, 6); store.set('pv', PV); renderPreview(); };
-  $('#pvClear').onclick = () => { PV = ['', '', '', '', '', '']; store.set('pv', PV); renderPreview(0); };
+  $('#pvClear').onclick = () => { PV = ['', '', '', '', '', '']; PVX = [null, null, null, null, null, null]; store.set('pv', PV); store.set('pvx', PVX); renderPreview(0); };
   renderPvOut();
   if (focusSlot !== undefined && focusSlot >= 0) $(`[data-p="${focusSlot}"]`)?.focus();
 }
@@ -595,6 +613,7 @@ function renderPvOut() {
   const out = $('#pvOut'), names = PV.filter(Boolean);
   if (!names.length) { out.innerHTML = '<div class="empty" style="margin-top:14px">Add at least one opposing Pokémon. Try typing “zard”, “drago”, “m froslass”.</div>'; return; }
   const A = analyse(names), top = A.res[0], max = Math.max(...A.res.map(r => r.sc)), min = Math.min(...A.res.map(r => r.sc));
+  pvAuto = A.wx;
   const nm = id => disp(teamMon(teamById(id), true).species);
   const tsp = id => teamMon(teamById(id), true).species;
   out.innerHTML = `
@@ -614,7 +633,115 @@ function renderPvOut() {
     <td>${r.ans ? `<span class="mon">${spr(r.ans.A.species, 30, { align: 'center' })}${esc(r.ans.move)}: <b class="num">${pct(r.ans)}</b></span> ${koTag(r.ans.ko, true)}` : '—'}</td>
     <td>${r.dang ? `<span class="mon">${esc(r.dang.move)} → ${spr(r.dang.D.species, 30, { align: 'center' })}<b class="num">${pct(r.dang)}</b></span> ${koTag(r.dang.ko, false)}` : '—'}</td></tr>`).join('')}
   </tbody></table></div></section>
-  ${A.similar.length ? `<section><h3>Similar teams in his 11 games</h3><ul class="clean">${A.similar.map(x => { const hit = x.g.picks.filter(p => top.ids.includes(p)).length; return `<li class="sim">Game ${x.g.n} (${esc(x.g.label)}, ${x.n} of 6 shared): he brought <span class="sprow inline">${x.g.picks.map(id => spr(tsp(id), 34, { align: 'center' })).join('')}</span> <span class="tag ${hit === 4 ? 'ok' : ''}">advisor matches ${hit}/4</span></li>`; }).join('')}</ul></section>` : ''}`;
+  ${A.similar.length ? `<section><h3>Similar teams in his 11 games</h3><ul class="clean">${A.similar.map(x => { const hit = x.g.picks.filter(p => top.ids.includes(p)).length; return `<li class="sim">Game ${x.g.n} (${esc(x.g.label)}, ${x.n} of 6 shared): he brought <span class="sprow inline">${x.g.picks.map(id => spr(tsp(id), 34, { align: 'center' })).join('')}</span> <span class="tag ${hit === 4 ? 'ok' : ''}">advisor matches ${hit}/4</span></li>`; }).join('')}</ul></section>` : ''}
+  <section id="pvCalc"></section>`;
+  renderPvCalc();
+}
+
+/* ---------- Team preview calcs: 6×6 grid + quick calc ---------- */
+let PVX = store.get('pvx', null); // per-slot tweaks: { sp: species they apply to, item, spread }
+if (!Array.isArray(PVX) || PVX.length !== 6) PVX = [null, null, null, null, null, null];
+const PQ = { opp: 0, mine: 'heatran', weather: 'auto', terrain: 'none', veil: false, ...store.get('pq', {}) };
+const savePQ = () => store.set('pq', PQ);
+let pvAuto = { w: 'none', who: '' }, qtOpen = false;
+const WXL = { none: 'None', sun: 'Sun', rain: 'Rain', sand: 'Sand', snow: 'Snow' };
+const spText = sp => sp.map((v, i) => v ? `${v} ${STAT_LABEL[STATS[i]]}` : '').filter(Boolean).join(' / ');
+const physicalSet = m => { const c = (m.moves || []).map(x => MOVES[x]?.cat).filter(x => x === 'P' || x === 'S'); const bs = DEX[m.species]?.bs || []; return c.length ? c.filter(x => x === 'P').length * 2 >= c.length : (bs[1] || 0) >= (bs[3] || 0); };
+function spreadOf(m, k) {
+  const ph = physicalSet(m);
+  if (k === 'fast' || k === 'power') { const sp = [2, 0, 0, 0, 0, 32]; sp[ph ? 1 : 3] = 32; return { nature: k === 'fast' ? (ph ? 'Jolly' : 'Timid') : (ph ? 'Adamant' : 'Modest'), sp }; }
+  if (k === 'bulky') return { nature: ph ? 'Careful' : 'Calm', sp: [32, 0, 17, 0, 17, 0] };
+  return null;
+}
+const spreadLabel = (m, k) => { const s = spreadOf(m, k) || m; return `${{ est: m.generic ? 'Placeholder' : 'Meta estimate', fast: 'Fast', power: 'Strong', bulky: 'Bulky' }[k]}: ${s.nature} ${spText(s.sp)}`; };
+// The opponent in slot i: its meta set (or the bulky placeholder) with any item/spread tweak saved for that slot.
+function pvMon(i) {
+  const m = oppSet(PV[i]); if (!m) return null;
+  const x = PVX[i];
+  if (x && x.sp === m.species) {
+    if (x.item && x.item !== m.item) { m.item = x.item; m.tweaked = true; }
+    const s = x.spread && spreadOf(m, x.spread); if (s) { m.nature = s.nature; m.sp = s.sp; m.tweaked = true; }
+  }
+  return m;
+}
+const pvPreset = m => m.key && !m.tweaked ? 'm:' + m.key : '';
+const pqWeather = () => PQ.weather === 'auto' ? pvAuto.w : PQ.weather;
+const pqField = dir => ({ weather: pqWeather(), terrain: PQ.terrain, spread: true, screen: dir === 'they' && PQ.veil ? 'veil' : 'none' });
+const pvScroll = () => $('#pvQ')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+function pvOpen(dir, slot, id, move) {
+  const opp = pvMon(slot), ti = team.findIndex(s => s.id === id); if (!opp || ti < 0) return;
+  const mine = teamMon(team[ti], true), mp = 't' + ti + (team[ti].mega ? 'm' : '');
+  CS.field = { ...CS.field, weather: pqWeather(), terrain: PQ.terrain, spread: true, crit: false, helpingHand: false, fainted: 0, bp: '', screenA: dir === 'we' && PQ.veil ? 'veil' : 'none', screenD: dir === 'they' && PQ.veil ? 'veil' : 'none' };
+  if (dir === 'they') openCalc(opp, mine, pvPreset(opp), mp, move); else openCalc(mine, opp, mp, pvPreset(opp), move);
+}
+function renderPvCalc() {
+  const box = $('#pvCalc'); if (!box) return;
+  const slots = PV.map((n, i) => n && oppSet(n) ? i : -1).filter(i => i >= 0);
+  if (!slots.length) { box.innerHTML = ''; return; }
+  if (!slots.includes(PQ.opp)) PQ.opp = slots[0];
+  if (!teamById(PQ.mine)) PQ.mine = team[0].id;
+  const ae = document.activeElement, fk = ae && box.contains(ae) ? [...ae.attributes].filter(a => a.name.startsWith('data-')).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : '';
+  const opps = slots.map(i => ({ i, m: pvMon(i) })), ours = team.map(s => ({ id: s.id, m: teamMon(s, true) }));
+  const Ft = pqField('they'), Fw = pqField('we'), w = Ft.weather, spd = m => Calc.speedOf(m, { weather: w });
+  const name = m => esc(disp(m.species));
+  const mark = c => c.immune ? '' : /Focus Sash/.test(c.ko) ? 'Sash' : /guaranteed OHKO/.test(c.ko) ? 'KO' : /OHKO/.test(c.ko) ? '✱' : '';
+  const half = (dir, o, y) => {
+    const c = dir === 'they' ? Calc.best(o.m, y.m, Ft) : Calc.best(y.m, o.m, Fw);
+    if (!c) return `<span class="pg-h ${dir} none">—<small>${dir === 'they' && o.m.generic ? 'set unknown' : 'no damage'}</small></span>`;
+    const k = mark(c), lbl = `${dir === 'they' ? `Their ${disp(o.m.species)} ${c.move} into your ${disp(y.m.species)}` : `Your ${disp(y.m.species)} ${c.move} into their ${disp(o.m.species)}`}: ${pct(c)}, ${c.ko}`;
+    return `<button class="pg-h ${dir}" data-gd="${dir}" data-o="${o.i}" data-m="${y.id}" data-mv="${esc(c.move)}" title="${esc(lbl)}" aria-label="${esc(lbl)}" style="${heat(c.immune ? 0 : c.maxPct, dir)}"><b${c.immune ? ' class="imm"' : ''}>${c.immune ? 'immune' : Math.round(c.maxPct) + '%'}</b><small><span class="pgm">${esc(c.move)}</span>${k ? `<em>${k}</em>` : ''}</small></button>`;
+  };
+  const oppBtn = (o, cls, go) => `<button class="${cls}" data-qo="${o.i}"${go ? ' data-go="1"' : ''} aria-pressed="${o.i === PQ.opp}" aria-label="Quick calc their ${name(o.m)}" title="Their ${name(o.m)}${o.m.generic ? ' (set unknown)' : ''}">${spr(o.m.species, 36, { align: 'center' })}${go ? `<span class="num">${o.m.generic ? '?' : spd(o.m)}</span>` : ''}</button>`;
+  const ourBtn = (y, cls, go) => `<button class="${cls}" data-qm="${y.id}"${go ? ' data-go="1"' : ''} aria-pressed="${y.id === PQ.mine}" aria-label="Quick calc your ${name(y.m)}" title="Your ${name(y.m)}">${spr(y.m.species, 36, { align: 'center' })}${go ? `<span class="num">${spd(y.m)}</span>` : ''}</button>`;
+  const grid = `<div class="pg"><span class="pg-corner" aria-hidden="true">Speed</span>${ours.map(y => ourBtn(y, 'pg-ch', true)).join('')}
+    ${opps.map(o => oppBtn(o, 'pg-rh', true) + ours.map(y => `<div class="pg-cell">${half('they', o, y)}${half('we', o, y)}</div>`).join('')).join('')}</div>`;
+  // quick calc
+  const o = opps.find(z => z.i === PQ.opp), y = ours.find(z => z.id === PQ.mine), opp = o.m, mine = y.m;
+  const so = spd(opp), sm = spd(mine), base = oppSet(PV[o.i]), x = PVX[o.i] && PVX[o.i].sp === opp.species ? PVX[o.i] : {};
+  const bw = Calc.best(mine, opp, Fw);
+  const sel = (k, list) => `<select data-qf="${k}" aria-label="${k}">${list.map(([v, l]) => `<option value="${v}"${PQ[k] === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  box.innerHTML = `<h3>Calc their team</h3>
+   <p class="desc">Best move each way at the top damage roll, using their meta sets. Spread moves hit two. Click a number to open that exact calc, or a sprite for the quick calc.</p>
+   <div class="fieldbar" style="margin-top:12px">
+    <label class="f">Weather${sel('weather', [['auto', pvAuto.w === 'none' ? 'Auto: none' : 'Auto: ' + WXL[pvAuto.w]], ['none', 'None'], ['sun', 'Sun'], ['rain', 'Rain'], ['sand', 'Sand'], ['snow', 'Snow']])}</label>
+    <label class="f">Terrain${sel('terrain', [['none', 'None'], ['grassy', 'Grassy'], ['psychic', 'Psychic'], ['electric', 'Electric'], ['misty', 'Misty']])}</label>
+    <label class="chk"><input type="checkbox" data-qf="veil" ${PQ.veil ? 'checked' : ''}> Aurora Veil on your side</label>
+    ${pvAuto.w !== 'none' ? `<span class="desc">Auto weather: ${esc(WXL[pvAuto.w])} from ${esc(pvAuto.who)}</span>` : ''}
+   </div>
+   <div class="legend"><span><i style="${heat(60, 'they')};box-shadow:inset 3px 0 0 var(--fire)"></i>Their hit on you</span><span><i style="${heat(60, 'we')};box-shadow:inset 3px 0 0 var(--violet)"></i>Your hit on them</span><span>KO = guaranteed OHKO · ✱ = possible OHKO · Sash = Focus Sash holds</span></div>
+   <div class="panel pgwrap">${grid}</div>
+   <div class="panel qc" id="pvQ">
+    <div class="row"><h3>Quick calc</h3><span class="sp"></span><button class="pri" id="qcFull">Open in full calc</button></div>
+    <div class="qpick"><div class="qp"><span class="qpl">Their Pokémon</span><div class="qprow">${opps.map(z => oppBtn(z, 'sprb')).join('')}</div></div>
+     <div class="qp"><span class="qpl">Your Pokémon</span><div class="qprow">${ours.map(z => ourBtn(z, 'sprb')).join('')}</div></div></div>
+    <div class="qvs"><div class="qside">${spr(opp.species, 64)}<div><strong>${name(opp)}</strong><br><span class="desc">${esc(opp.ability)}</span>${opp.generic ? ' <span class="tag">set unknown</span>' : ''}${opp.tweaked ? ' <span class="tag hot">edited</span>' : ''}</div></div>
+     <span class="vs">vs</span>
+     <div class="qside you">${spr(mine.species, 64)}<div><strong>${name(mine)}</strong><br><span class="desc">${esc(mine.ability)}</span></div></div></div>
+    <details class="qset"${qtOpen ? ' open' : ''}><summary>Their set: <b>${esc(opp.item === 'Mega Stone' ? 'Mega Stone' : opp.item || '(none)')}</b> · ${esc(opp.nature)} ${esc(spText(opp.sp))}</summary>
+     <div class="qtw"><label class="f">Item<input data-qi value="${esc(opp.item || '(none)')}"></label>
+      <label class="f">Spread<select data-qsp>${['est', 'fast', 'power', 'bulky'].map(k => `<option value="${k}"${(x.spread || 'est') === k ? ' selected' : ''}>${esc(spreadLabel(base, k))}</option>`).join('')}</select></label>
+      ${opp.tweaked ? `<button data-qreset>Back to the ${base.generic ? 'placeholder' : 'meta set'}</button>` : ''}</div>
+     <p class="desc">Saved for this slot. It changes the grid and the quick calc; the advisor above keeps the ${base.generic ? 'placeholder' : 'meta set'}.</p></details>
+    <div class="spdline q"><span><b class="num">${so}</b> their ${name(opp)}${opp.generic ? ' (guess)' : ''}</span><span>vs <b class="num">${sm}</b> your ${name(mine)}</span><span class="tag ${sm > so ? 'ok' : sm < so ? 'hot' : ''}">${sm > so ? 'You move first' : sm < so ? 'They move first' : 'Speed tie'}</span></div>
+    <p class="desc">Same priority, no Tailwind or Trick Room${w !== 'none' ? `, ${esc(WXL[w])} up` : ''}.</p>
+    <div class="grid2 qcols">
+     <div><div class="qh">${spr(opp.species, 30, { align: 'center' })}Their ${name(opp)} hits you</div><div class="mvlist">${(opp.moves || []).length ? moveButtons(opp, mine, 'they', Ft) : '<p class="desc">Set unknown, so there are no moves to calc. Open the full calc to type some in.</p>'}</div></div>
+     <div><div class="qh">${spr(mine.species, 30, { align: 'center' })}Your ${name(mine)} hits them</div><div class="mvlist">${moveButtons(mine, opp, 'we', Fw)}</div></div>
+    </div>
+   </div>`;
+  $$('[data-qf]', box).forEach(el => el.onchange = () => { PQ[el.dataset.qf] = el.type === 'checkbox' ? el.checked : el.value; savePQ(); renderPvCalc(); });
+  $$('[data-qo]', box).forEach(b => b.onclick = () => { PQ.opp = +b.dataset.qo; savePQ(); renderPvCalc(); if (b.dataset.go) pvScroll(); });
+  $$('[data-qm]', box).forEach(b => b.onclick = () => { PQ.mine = b.dataset.qm; savePQ(); renderPvCalc(); if (b.dataset.go) pvScroll(); });
+  $$('.pg-h[data-gd]', box).forEach(b => b.onclick = () => pvOpen(b.dataset.gd, +b.dataset.o, b.dataset.m, b.dataset.mv));
+  $$('#pvQ .mvb[data-dir]', box).forEach(b => b.onclick = () => pvOpen(b.dataset.dir, o.i, y.id, (b.dataset.dir === 'they' ? opp : mine).moves[+b.dataset.j]));
+  $('#qcFull').onclick = () => pvOpen('we', o.i, y.id, bw ? bw.move : undefined);
+  const det = $('details.qset', box); det.ontoggle = () => { qtOpen = det.open; };
+  const setX = patch => { if (patch.item && patch.item === (opp.item || '(none)')) return; PVX[o.i] = { ...x, sp: opp.species, ...patch }; store.set('pvx', PVX); renderPvCalc(); };
+  acItem($('[data-qi]', box), () => opp.species, v => setX({ item: v }));
+  $('[data-qsp]', box).onchange = e => setX({ spread: e.target.value });
+  const rs = $('[data-qreset]', box); if (rs) rs.onclick = () => { PVX[o.i] = null; store.set('pvx', PVX); renderPvCalc(); };
+  $$('.opp .tile').forEach((t, j) => t.classList.toggle('qsel', j === PQ.opp));
+  if (fk) $('#pvCalc ' + fk)?.focus({ preventScroll: true });
 }
 
 /* =========================================================
