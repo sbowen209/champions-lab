@@ -732,7 +732,7 @@ function tile(v, i) {
   const sp = pvForm(i), mb = v ? megaBtns(i) : '';
   return `<div class="tile ${sp ? 'filled' : ''}">${sp ? `<button class="tcalc" data-q="${i}" aria-label="Calc ${esc(disp(sp))} against your team" title="Calc against your team">${spr(sp, 76)}<span class="tag">Calc</span></button>` : `<span class="spr ph" style="width:76px;height:76px">${i + 1}</span>`}
     <input data-p="${i}" value="${v ? esc(disp(v)) : ''}" placeholder="Pokémon ${i + 1}" aria-label="Opponent ${i + 1}">
-    <div class="tys">${sp ? types(sp) : '&nbsp;'}</div>${mb ? `<div class="mtog">${mb}</div>` : ''}${sp ? `<button class="x" data-x="${i}" aria-label="Clear slot ${i + 1}">×</button>` : ''}</div>`;
+    <div class="tys">${sp ? types(sp) : '&nbsp;'}</div>${mb ? `<div class="mtog">${mb}</div>` : ''}${sp ? `<button class="tinfo" data-pi="${i}" aria-expanded="${pvInfoOpen(i)}" aria-controls="pvInfo" title="Moves, stats, nature and abilities">${glanceHTML(i)}</button>` : ''}${sp ? `<button class="x" data-x="${i}" aria-label="Clear slot ${i + 1}">×</button>` : ''}</div>`;
 }
 function megaNote() {
   if (pvMegaValid()) return `Their Mega: <b>${esc(disp(PVM.form))}</b>${PVM.user ? '' : ' (most likely)'}. One Mega per team: press Mega on another tile to switch, or press it again for none. The advisor, calcs and speed order follow it.`;
@@ -748,7 +748,7 @@ function pvMegaClick(b) {
 function renderPreview(focusSlot) {
   const ex = [...GAMES.map(g => [`g${g.n}`, `His game ${g.n}: ${g.label}`]), ...TOP_TEAMS.map((t, i) => [`t${i}`, `Top team: ${t[0]} (${t[1]})`])];
   view.innerHTML = `
-  <div class="lead-in"><h2>Team preview advisor</h2><p class="lede">Type or paste their six. Each pick re-scores Cybertron's four leads with his rules plus live damage calcs, and shows who answers what.</p></div>
+  <div class="lead-in"><h2>Team preview advisor</h2><p class="lede">Type or paste their six. Each pick re-scores Cybertron's four leads with his rules plus live damage calcs, and shows who answers what. Tap the ability line under a Pokémon for its moves, nature, abilities and stats.</p></div>
   <div class="panel pvp">
    <div class="row"><h3>Their team</h3><span class="sp"></span>
      <button id="pvPasteBtn" aria-expanded="false">Paste a team</button>
@@ -757,6 +757,7 @@ function renderPreview(focusSlot) {
    <div id="pvPaste" hidden><textarea id="pvTxt" rows="4" placeholder="Pokémon names separated by commas or new lines, or a full Showdown / Pokepaste export"></textarea><div class="row"><button id="pvFill" class="pri">Fill the slots</button><span class="desc">Tip: pasting a list straight into any slot works too.</span></div></div>
    <div class="opp">${PV.map(tile).join('')}</div>
    <p class="desc pvmn">${megaNote()}</p>
+   <div id="pvInfo" class="pvinfo" role="region" aria-label="Set and stats" hidden></div>
   </div>
   <div id="pvOut"></div>`;
   const taken = i => new Set(PV.flatMap((b, j) => j !== i && b ? [b, ...megaForms(b)] : []));
@@ -769,14 +770,15 @@ function renderPreview(focusSlot) {
     }, { exclude: () => taken(i), allowEmpty: true,
       onPaste: (e, el) => { const t = (e.clipboardData || window.clipboardData).getData('text'); if (/[,\n;/]/.test(t)) { e.preventDefault(); const list = Search.parseTeam(t); if (list.length) { fillFrom(i, list); toast(`Filled ${list.length} Pokémon`); renderPreview(); } } } });
   });
-  $$('[data-x]', view).forEach(b => b.onclick = () => { pvPut(+b.dataset.x, ''); PVX[+b.dataset.x] = null; savePV(); store.set('pvx', PVX); renderPreview(+b.dataset.x); });
+  $$('[data-x]', view).forEach(b => b.onclick = () => { if (pvInfoOpen(+b.dataset.x)) { PQ.info = null; savePQ(); } pvPut(+b.dataset.x, ''); PVX[+b.dataset.x] = null; savePV(); store.set('pvx', PVX); renderPreview(+b.dataset.x); });
   $$('.opp [data-mg]', view).forEach(b => b.onclick = () => pvMegaClick(b));
+  $$('.opp [data-pi]', view).forEach(b => b.onclick = () => { const i = +b.dataset.pi, open = pvInfoOpen(i); PQ.info = open ? null : { side: 'them', i }; savePQ(); renderPvInfo(); if (!open) pvInfoScroll(); });
   $$('[data-q]', view).forEach(b => b.onclick = () => { PQ.opp = +b.dataset.q; savePQ(); renderPvCalc(); pvScroll(); });
   $('#pvPasteBtn').onclick = e => { const p = $('#pvPaste'); p.hidden = !p.hidden; e.target.setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) $('#pvTxt').focus(); };
   $('#pvFill').onclick = () => { const list = Search.parseTeam($('#pvTxt').value); if (!list.length) { toast('No Pokémon recognised'); return; } pvLoad(list); toast(`Filled ${list.length} Pokémon`); renderPreview(); };
   $('#pvEx').onchange = e => { const v = e.target.value; if (!v) return; if (v[0] === 'g') { const g = GAMES.find(x => 'g' + x.n === v); pvLoad(g.opp, g.label); } else pvLoad(TOP_TEAMS[+v.slice(1)][2].split(', ')); renderPreview(); };
-  $('#pvClear').onclick = () => { PV = ['', '', '', '', '', '']; PVX = [null, null, null, null, null, null]; PVM = { slot: -1, form: '', user: false }; savePV(); store.set('pvx', PVX); renderPreview(0); };
-  renderPvOut();
+  $('#pvClear').onclick = () => { PV = ['', '', '', '', '', '']; PVX = [null, null, null, null, null, null]; PVM = { slot: -1, form: '', user: false }; if (PQ.info?.side === 'them') { PQ.info = null; savePQ(); } savePV(); store.set('pvx', PVX); renderPreview(0); };
+  renderPvOut(); renderPvInfo();
   if (focusSlot !== undefined && focusSlot >= 0) $(`[data-p="${focusSlot}"]`)?.focus();
 }
 function renderPvOut() {
@@ -812,7 +814,8 @@ function renderPvOut() {
 let PVX = store.get('pvx', null); // per-slot tweaks: { sp: species they apply to, item, spread }
 if (!Array.isArray(PVX) || PVX.length !== 6) PVX = [null, null, null, null, null, null];
 // myMega: your Mega (Heatran) is Mega Evolved in these calcs. twUs / twThem / tr: Tailwind and Trick Room for speed.
-const PQ = { opp: 0, mine: 'heatran', weather: 'auto', terrain: 'none', veil: false, myMega: true, twUs: false, twThem: false, tr: false, ...store.get('pq', {}) };
+// info: the Pokémon in the set and stats card ({ side: 'them', i } or { side: 'us', id }), null when it is closed.
+const PQ = { opp: 0, mine: 'heatran', weather: 'auto', terrain: 'none', veil: false, myMega: true, twUs: false, twThem: false, tr: false, info: null, ...store.get('pq', {}) };
 const savePQ = () => store.set('pq', PQ);
 let pvAuto = { w: 'none', who: '' }, qtOpen = false;
 const WXL = { none: 'None', sun: 'Sun', rain: 'Rain', sand: 'Sand', snow: 'Snow' };
@@ -957,7 +960,101 @@ function renderPvCalc() {
   const rs = $('[data-qreset]', box); if (rs) rs.onclick = () => { PVX[o.i] = null; store.set('pvx', PVX); renderPvCalc(); };
   $$('.opp .tile').forEach((t, j) => t.classList.toggle('qsel', j === PQ.opp));
   if (fk) $('#pvCalc ' + fk)?.focus({ preventScroll: true });
+  renderPvInfo(); // item / spread tweaks and the Your Mega switch change the set and stats card too
 }
+
+/* ---------- Team preview: set and stats card ----------
+   Each tile's set line (ability, item) opens one card under the board: the ability and the others it can have,
+   the item with Pikalytics item %, nature and spread, moves with Pikalytics move %, base stats and its stats at level 50.
+   It shows the form the Mega switches pick, with any quick-calc tweak. Its picker also reaches your six. */
+const ITEM_FULL = { Sitrus: 'Sitrus Berry', Specs: 'Choice Specs', Shuca: 'Shuca Berry', Chople: 'Chople Berry' };
+// The USAGE / USAGE_DETAIL name of a species ("Charizard" for Charizard-Mega-Y).
+const usageName = sp => { const k = SPECIES_TO_THREAT[sp] || SPECIES_TO_THREAT[megaBase(sp)]; return k ? THREATS[k].u : USAGE_DETAIL[sp] ? sp : megaBase(sp); };
+// Its Pikalytics items, most used first: [[name, %]]. Mega Stones keep their own names.
+const usageItems = sp => ((USAGE_DETAIL[usageName(sp)] || '').split('|')[1] || '').split(' · ').map(x => x.match(/^(.*?) (\d+)$/)).filter(Boolean).map(mm => [ITEM_FULL[mm[1]] || mm[1], +mm[2]]);
+// The item a set holds, with a Mega Stone called by its own name when the usage data has it.
+function itemName(m) {
+  if (m.item !== 'Mega Stone') return !m.item || m.item === '(none)' ? 'No item' : m.item;
+  const x = (m.species.match(/-Mega-([XYZ])$/) || [])[1], stones = usageItems(m.species).map(e => e[0]).filter(n => /ite( [XYZ])?$/.test(n));
+  return (x ? stones.find(n => n.endsWith(' ' + x)) : stones[0]) || 'Mega Stone';
+}
+const pvInfoSel = () => { const s = PQ.info; if (!s) return null; return s.side === 'us' ? (teamById(s.id) ? s : null) : (PV[s.i] && DEX[PV[s.i]] ? s : null); };
+const pvInfoOpen = i => { const s = pvInfoSel(); return !!s && s.side === 'them' && s.i === i; };
+// A tile's set line: ability, then item. Guessed sets say so.
+function glanceHTML(i) {
+  const m = pvMon(i); if (!m) return '';
+  return `<span class="vh">Set and stats for their ${esc(disp(m.species))}: </span><b>${esc(m.ability || 'Ability not listed')}</b><small>${esc(itemName(m))}${m.guess ? ' · guess' : ''}</small>`;
+}
+const mvMeta = mv => { const x = MOVES[mv]; if (!x) return ''; return [x.type, x.cat === 'St' ? 'Status' : `${x.cat === 'P' ? 'Physical' : 'Special'} ${x.bp}`, x.cat !== 'St' && x.prio ? `${x.prio > 0 ? '+' : ''}${x.prio} priority` : '', /[sa]/.test(x.f) ? 'spread' : ''].filter(Boolean).join(' · '); };
+function pvInfoHTML(sel) {
+  const us = sel.side === 'us', s = us ? teamById(sel.id) : null, m = us ? myMon(s) : pvMon(sel.i);
+  if (!m || !DEX[m.species]) return '';
+  const sp = m.species, d = DEX[sp], st = Calc.statsOf(m), nat = NATURES[m.nature] || [], spv = m.sp || [0, 0, 0, 0, 0, 0];
+  const preMega = isMega(sp) ? (us ? s.ability : formSet(megaBase(sp))?.ability) : '';
+  const others = us ? [] : (ABIL[sp] || []).filter(a => a !== m.ability);
+  const un = usageName(sp), who = un !== sp ? ` for all ${esc(disp(un))}` : ''; // Pikalytics counts every form together
+  const u = us ? null : USAGE.find(r => r[0] === un), items = us ? [] : usageItems(sp);
+  const tags = us ? '<span class="tag ok">your set</span>' : [
+    m.guess ? '<span class="tag">guessed set</span>' : m.from ? `<span class="tag" title="No meta set for this form: the ${esc(disp(m.from))} set in this form">${esc(disp(m.from))} set</span>` : '<span class="tag">meta set</span>',
+    m.tweaked ? '<span class="tag hot">edited</span>' : '', u ? `<span class="tag" title="Pikalytics usage${who}">${u[1].toFixed(1)}% usage</span>` : ''].filter(Boolean).join(' ');
+  const mega = us ? (s.mega ? `<button class="tgl sm" data-imym aria-pressed="${PQ.myMega}" title="${esc(PQ.myMega ? `Your ${disp(s.species)} is Mega Evolved. Click for its base form.` : `Your ${disp(s.species)} is in its base form. Click to Mega Evolve it.`)}">Mega</button>` : '')
+    : megaBtns(sel.i, 'sm', 'info');
+  // moves: Pikalytics usage first, then any move of the set it has no figure for
+  const setMv = m.moves || [], rows = us ? [] : [...Search.knownMoves(sp)].filter(([, p]) => typeof p === 'number').map(([mv, p]) => ({ mv, p }));
+  setMv.forEach(mv => { if (!rows.some(r => r.mv === mv)) rows.push({ mv, p: null }); });
+  const anyPct = rows.some(r => r.p != null);
+  const mvNote = us ? 'Your set.' : m.guess ? (anyPct ? `Pikalytics move usage${who}. No meta set: ✓ marks the guessed set the calcs use.` : 'No usage data: a guess of one strong move per type, plus Protect.')
+    : `Pikalytics move usage${who}. ✓ = in the ${m.from ? esc(disp(m.from)) + ' ' : 'meta '}set the calcs use.`;
+  const mvRow = r => { const inSet = !us && setMv.includes(r.mv);
+    return `<li><span class="dot" style="--c:${TYPE_COLORS[MOVES[r.mv]?.type] || '#999'}"></span><span class="pim"><b>${esc(r.mv)}${inSet ? '<span class="pis" aria-hidden="true"> ✓</span><span class="vh"> (in the calc set)</span>' : ''}</b><small>${esc(mvMeta(r.mv))}</small></span><span class="num pip">${r.p != null ? r.p + '%' : ''}</span>${r.p != null ? `<span class="ubar"><i style="width:${Math.min(100, r.p)}%"></i></span>` : ''}</li>`; };
+  // speed: its stat, after a Scarf, and (theirs) the full range any spread could give
+  const eff = Calc.speedOf(m), lo = Calc.calcStat(d.bs[5], 0, 'spe', 'Brave'), hi = Calc.calcStat(d.bs[5], 32, 'spe', 'Timid');
+  const spdNote = [eff !== st.spe ? `${eff} with ${esc(itemName(m))}` : '', us ? '' : `${lo}–${hi} for any ${esc(disp(sp))} spread`].filter(Boolean).join('; ');
+  const spread = us ? 'Your spread' : m.tweaked ? 'Edited in the quick calc' : m.guess ? 'Guess' : 'Meta estimate';
+  const pick = (attr, v, on, m2, lbl) => `<button class="sprb" ${attr}="${esc(v)}" aria-pressed="${on}" aria-label="${esc(lbl)}" title="${esc(lbl)}">${spr(m2.species, 36, { align: 'center' })}</button>`;
+  const filled = PV.map((b, i) => b && DEX[b] ? i : -1).filter(i => i >= 0);
+  return `<div class="pi-top">
+    ${filled.length ? `<div class="qp"><span class="qpl">Their Pokémon</span><div class="qprow">${filled.map(i => { const o = pvMon(i); return o ? pick('data-pio', i, !us && sel.i === i, o, `Their ${disp(o.species)}`) : ''; }).join('')}</div></div>` : ''}
+    <div class="qp"><span class="qpl">Your Pokémon</span><div class="qprow">${team.map(t => { const y = myMon(t); return pick('data-pim', t.id, us && sel.id === t.id, y, `Your ${disp(y.species)}`); }).join('')}</div></div>
+    <span class="sp"></span><button class="pi-x" data-pix>Close</button></div>
+   <div class="pi-body">
+    <div class="pi-a">
+     <div class="pi-hd">${spr(sp, 80)}<div><h3>${us ? 'Your' : 'Their'} ${esc(disp(sp))}</h3><div class="tys">${types(sp)}</div><div class="tys pi-tags">${tags}</div>${mega ? `<div class="mtog l">${mega}</div>` : ''}</div></div>
+     <dl class="pi-dl">
+      <dt>Ability</dt><dd><b>${esc(m.ability || 'Not in the app’s data')}</b>${preMega && preMega !== m.ability ? `<p class="desc">${esc(preMega)} until it Mega Evolves</p>` : ''}${others.length ? `<p class="desc">Can also have ${esc(others.join(', '))}</p>` : ''}</dd>
+      <dt>Item</dt><dd><b>${esc(itemName(m))}</b>${items.length ? `<p class="desc">Pikalytics${who}: ${esc(items.map(([n, p]) => `${n} ${p}%`).join(' · '))}</p>` : us ? '' : '<p class="desc">No item usage data</p>'}</dd>
+      <dt>Nature</dt><dd><b>${esc(natLabel(m.nature))}</b></dd>
+      <dt>Spread</dt><dd>${esc(spText(spv) || 'No stat points')}<p class="desc">${spread}</p></dd>
+     </dl>
+    </div>
+    <div class="pi-b"><h4 class="pi-h">Moves</h4><ul class="pi-mv">${rows.map(mvRow).join('') || '<li class="desc">No moves known</li>'}</ul><p class="desc">${mvNote}</p></div>
+    <div class="pi-c"><h4 class="pi-h">Stats</h4>
+     <div class="pi-st"><span></span><span class="h r">Base</span><span></span><span class="h r">Lv 50</span><span class="h r">SP</span><span></span>
+      ${STATS.map((k, j) => `<span>${STAT_LABEL[k]}</span><span class="num r">${d.bs[j]}</span><span class="b"><i style="width:${Math.min(100, d.bs[j] / 2).toFixed(0)}%"></i></span><b class="num r">${st[k]}</b><span class="num r s">${spv[j] || ''}</span><span>${nat[0] === k ? '<b class="up" aria-hidden="true">▲</b><span class="vh">raised by its nature</span>' : nat[1] === k ? '<b class="dn" aria-hidden="true">▼</b><span class="vh">lowered by its nature</span>' : ''}</span>`).join('')}
+      <span class="tot">Base total ${d.bs.reduce((a, b) => a + b, 0)}</span></div>
+     ${spdNote ? `<p class="desc">Speed ${st.spe}: ${spdNote}${m.guess ? ' (guessed set, rough)' : ''}.</p>` : ''}
+    </div>
+   </div>`;
+}
+function renderPvInfo() {
+  const box = $('#pvInfo'); if (!box) return;
+  const ae = document.activeElement, fk = ae && box.contains(ae) ? [...ae.attributes].filter(a => a.name.startsWith('data-')).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : '';
+  const sel = pvInfoSel(), html = sel ? pvInfoHTML(sel) : '';
+  box.innerHTML = html; box.hidden = !html; box.classList.toggle('us', !!sel && sel.side === 'us');
+  $$('.opp [data-pi]').forEach(b => { b.innerHTML = glanceHTML(+b.dataset.pi); b.setAttribute('aria-expanded', String(pvInfoOpen(+b.dataset.pi))); });
+  if (!html) return;
+  $$('[data-pio]', box).forEach(b => b.onclick = () => { PQ.info = { side: 'them', i: +b.dataset.pio }; savePQ(); renderPvInfo(); pvInfoTop(); });
+  $$('[data-pim]', box).forEach(b => b.onclick = () => { PQ.info = { side: 'us', id: b.dataset.pim }; savePQ(); renderPvInfo(); pvInfoTop(); });
+  $$('[data-mg]', box).forEach(b => b.onclick = () => pvMegaClick(b));
+  $$('[data-imym]', box).forEach(b => b.onclick = () => { PQ.myMega = !PQ.myMega; savePQ(); renderPvCalc(); renderPvInfo(); });
+  $('[data-pix]', box).onclick = () => { const was = PQ.info; PQ.info = null; savePQ(); renderPvInfo(); ($(was.side === 'them' ? `.opp [data-pi="${was.i}"]` : '.opp [data-pi]') || $('[data-p="0"]'))?.focus({ preventScroll: true }); };
+  if (fk) $('#pvInfo ' + fk)?.focus({ preventScroll: true });
+}
+// After a tile opens the card: bring it on screen if it opened below the fold (phones: the board is three rows tall).
+const pvInfoGo = () => $('#pvInfo').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+const pvInfoScroll = () => { const b = $('#pvInfo'); if (b && !b.hidden && b.getBoundingClientRect().top > innerHeight - 140) pvInfoGo(); };
+// After its picker switches Pokémon: on phones the picker sits under the stats, so go back up to the new one's name.
+const pvInfoTop = () => { const b = $('#pvInfo'); if (b && !b.hidden && b.getBoundingClientRect().top < 0) pvInfoGo(); };
 
 /* =========================================================
    GAME PLAN
